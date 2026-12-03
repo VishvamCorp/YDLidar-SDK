@@ -41,6 +41,8 @@
 #include <stdlib.h>
 #include <atomic>
 #include <map>
+#include <stop_token>
+#include <thread>
 #include <core/common/ChannelDevice.h>
 #include <core/base/locker.h>
 #include <core/base/thread.h>
@@ -445,8 +447,9 @@ class YDlidarDriver : public DriverInterface {
 
   /**
   * @brief data parsing thread \n
+  * @param stop Stop request of _scanThread: the loop ends at the next packet wait (at most DEFAULT_TIMEOUT / 2).
   */
-  int cacheScanData();
+  int cacheScanData(std::stop_token stop);
 
   /**
   * @brief send data to lidar \n
@@ -645,6 +648,8 @@ class YDlidarDriver : public DriverInterface {
   int package_index;
   bool has_package_error;
   uint32_t m_heartbeat_ts;
+  /// Data parsing thread (cacheScanData); stopped and joined by disableDataGrabbing or the destructor.
+  std::jthread _scanThread;
   uint8_t m_BlockRevSize;
 
   uint32_t m_dataPos = 0; //Track the current parsing position (used for intensity detection)

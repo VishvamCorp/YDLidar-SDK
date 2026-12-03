@@ -4,11 +4,13 @@
  */
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
 #include "CYdLidar.h"
+#include "PtyLidar.h"
 #include "Recording.h"
 #include "Replay.h"
 
@@ -107,4 +109,41 @@ TEST(FixedSize, RejectsAGridOfOneCell) {
     int read = 0;
     EXPECT_TRUE(lidar.getlidaropt(LidarPropFixedSize, &read, sizeof(int)));
     EXPECT_EQ(read, 290);
+}
+
+TEST(Replay, StopsAndRestartsTheParseThread) {
+    // turnOff() stops and joins the parse thread (std::jthread); the next turnOn() starts a new one, which must
+    // deliver scans again. The stream keeps playing meanwhile: the X2 ignores commands.
+    const ydlidar::test::Recording recording(DATA_DIR / "x2_static_60s.ydlr");
+    ydlidar::test::PtyLidar        pty(recording);
+    pty.start();
+
+    CYdLidar lidar;
+    ydlidar::test::configureRestockingX2(lidar, pty.portPath(), true, 290);
+    ASSERT_TRUE(lidar.initialize());
+
+    for (int round = 0; round < 3; ++round) {
+        ASSERT_TRUE(lidar.turnOn()) << "round " << round;
+
+        int        scans = 0;
+        LaserScan  scan;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+
+        while (std::chrono::steady_clock::now() < end) {
+            if (lidar.doProcessSimple(scan) && scan.points.size() > 200) {
+                ++scans;
+            }
+        }
+
+        // 10.9 Hz: about 21 revolutions in 2 s.
+        EXPECT_GE(scans, 15) << "round " << round;
+
+        const auto stopStart = std::chrono::steady_clock::now();
+        EXPECT_TRUE(lidar.turnOff()) << "round " << round;
+        // The thread leaves at its next packet wait (at most DEFAULT_TIMEOUT / 2 = 1 s) plus the stop commands.
+        EXPECT_LT(std::chrono::steady_clock::now() - stopStart, std::chrono::milliseconds(1500)) << "round " << round;
+    }
+
+    lidar.disconnecting();
+    pty.stop();
 }

@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+class CYdLidar;
+
 namespace ydlidar::test {
 
 /**
@@ -117,6 +119,12 @@ struct ReplayOptions {
  * @throw std::invalid_argument on a bad recording or options.
  */
 ReplayResult runReplay(const ReplayOptions &options);
+
+/**
+ * @brief Sets the options the ROS node sets, with the values of the Restocking robot's lidar.yaml.
+ * @param fixedSize LidarPropFixedSize; 0 = measured by the SDK (legacy).
+ */
+void configureRestockingX2(CYdLidar &lidar, const std::string &port, bool fixedResolution, int fixedSize);
 
 /** @brief Writes a result as golden text. */
 void writeGolden(std::ostream &out, const ReplayResult &result, const std::string &source);

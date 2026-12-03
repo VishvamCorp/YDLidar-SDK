@@ -1,25 +1,28 @@
 #pragma once
-#ifdef _WIN32
-#include <conio.h>
-#include <windows.h>
-#include <process.h>
-#include <tlhelp32.h>
-#include <sys/utime.h>
-#include <io.h>
-#include <direct.h>
-#else
-#include <assert.h>
-#include <pthread.h>
-#include <sys/time.h>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <errno.h>
-#endif
+/**
+ * @file locker.h
+ * @brief Mutex, event and scoped lock of the SDK on the standard library.
+ *
+ * The API is the one the drivers were written against (Win32-style status codes, timeouts in milliseconds,
+ * 0xFFFFFFFF = wait forever); the inside is std::timed_mutex and std::condition_variable instead of the former
+ * hand-written pthread / Win32 wrappers. That removes three defects of the old code: an event wait that returned
+ * EVENT_OK on a spurious wakeup, a destructor that unlocked a mutex it did not own, and ScopedLocker::forceUnlock
+ * followed by a second unlock in the destructor.
+ */
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 
 namespace ydlidar {
 namespace core {
 namespace base {
 
+/// Timeout value meaning "no timeout" for Locker::lock and Event::wait.
+inline constexpr unsigned long WAIT_FOREVER = 0xFFFFFFFF;
+
+/**
+ * @brief Non-recursive mutex with an optional timeout.
+ */
 class Locker {
  public:
   enum LOCK_STATUS {
@@ -28,165 +31,45 @@ class Locker {
     LOCK_FAILED = -2
   };
 
-  Locker() {
-#ifdef _WIN32
-    _lock = NULL;
-#endif
-    init();
-  }
+  Locker() = default;
+  Locker(const Locker &) = delete;
+  Locker &operator=(const Locker &) = delete;
 
-  ~Locker() {
-    release();
-  }
-
-  Locker::LOCK_STATUS lock(unsigned long timeout = 0xFFFFFFFF) {
-#ifdef _WIN32
-
-    switch (WaitForSingleObject(_lock,
-                                timeout == 0xFFFFFFF ? INFINITE : (DWORD)timeout)) {
-      case WAIT_ABANDONED:
-        return LOCK_FAILED;
-
-      case WAIT_OBJECT_0:
-        return LOCK_OK;
-
-      case WAIT_TIMEOUT:
-        return LOCK_TIMEOUT;
-    }
-
-#else
-#ifdef _MACOS
-
-    if (timeout != 0) {
-      if (pthread_mutex_lock(&_lock) == 0) {
-        return LOCK_OK;
-      }
-    }
-
-#else
-
-    if (timeout == 0xFFFFFFFF) {
-      if (pthread_mutex_lock(&_lock) == 0) {
-        return LOCK_OK;
-      }
-    }
-
-#endif
-    else if (timeout == 0) {
-      if (pthread_mutex_trylock(&_lock) == 0) {
-        return LOCK_OK;
-      }
-    }
-
-#ifndef _MACOS
-    else {
-      timespec wait_time;
-      timeval now;
-      gettimeofday(&now, NULL);
-
-      wait_time.tv_sec = timeout / 1000 + now.tv_sec;
-      wait_time.tv_nsec = (timeout % 1000) * 1000000 + now.tv_usec * 1000;
-
-      if (wait_time.tv_nsec >= 1000000000) {
-        ++wait_time.tv_sec;
-        wait_time.tv_nsec -= 1000000000;
-      }
-
-#if !defined(__ANDROID__)
-
-      switch (pthread_mutex_timedlock(&_lock, &wait_time)) {
-        case 0:
-          return LOCK_OK;
-
-        case ETIMEDOUT:
-          return LOCK_TIMEOUT;
-      }
-
-#else
-      struct timeval timenow;
-      struct timespec sleepytime;
-      /* This is just to avoid a completely busy wait */
-      sleepytime.tv_sec = 0;
-      sleepytime.tv_nsec = 10000000; /* 10ms */
-
-      while (pthread_mutex_trylock(&_lock) == EBUSY) {
-        gettimeofday(&timenow, NULL);
-
-        if (timenow.tv_sec >= wait_time.tv_sec &&
-            (timenow.tv_usec * 1000) >= wait_time.tv_nsec) {
-          return LOCK_TIMEOUT;
-        }
-
-        nanosleep(&sleepytime, NULL);
-      }
-
+  /**
+   * @brief Locks the mutex.
+   * @param timeout Milliseconds to wait; WAIT_FOREVER blocks, 0 only tries.
+   * @return LOCK_OK when locked, LOCK_TIMEOUT when the time ran out, LOCK_FAILED when a try (timeout 0) failed.
+   */
+  LOCK_STATUS lock(unsigned long timeout = WAIT_FOREVER) {
+    if (timeout == WAIT_FOREVER) {
+      _mutex.lock();
       return LOCK_OK;
-
-#endif
-
     }
 
-#endif
-#endif
-
-    return LOCK_FAILED;
-  }
-
-
-  void unlock() {
-#ifdef _WIN32
-    ReleaseMutex(_lock);
-#else
-    pthread_mutex_unlock(&_lock);
-#endif
-  }
-
-#ifdef _WIN32
-  HANDLE getLockHandle() {
-    return _lock;
-  }
-#else
-  pthread_mutex_t *getLockHandle() {
-    return &_lock;
-  }
-#endif
-
-
-
- protected:
-  void init() {
-#ifdef _WIN32
-    _lock = CreateMutex(NULL, FALSE, NULL);
-#else
-    pthread_mutex_init(&_lock, NULL);
-#endif
-  }
-
-  void release() {
-    unlock();
-#ifdef _WIN32
-
-    if (_lock) {
-      CloseHandle(_lock);
+    if (timeout == 0) {
+      return _mutex.try_lock() ? LOCK_OK : LOCK_FAILED;
     }
 
-    _lock = NULL;
-#else
-    pthread_mutex_destroy(&_lock);
-#endif
+    return _mutex.try_lock_for(std::chrono::milliseconds(timeout)) ? LOCK_OK : LOCK_TIMEOUT;
   }
 
-#ifdef _WIN32
-  HANDLE  _lock;
-#else
-  pthread_mutex_t _lock;
-#endif
+  /// Unlocks the mutex; only the thread that locked it may call this.
+  void unlock(void) {
+    _mutex.unlock();
+  }
+
+ private:
+  std::timed_mutex _mutex;
 };
 
-
+/**
+ * @brief Event in the Win32 sense: set by one thread, waited for by another.
+ *
+ * Auto-reset (the default): a successful wait clears the event, so one set() releases one wait().
+ * Manual-reset: the event stays set until set(false).
+ */
 class Event {
  public:
-
   enum {
     EVENT_OK = 1,
     EVENT_TIMEOUT = 2,
@@ -194,166 +77,93 @@ class Event {
   };
 
   explicit Event(bool isAutoReset = true, bool isSignal = false)
-#ifdef _WIN32
-    : _event(NULL)
-#else
-    : _is_signalled(isSignal)
-    , _isAutoReset(isAutoReset)
-#endif
-  {
-#ifdef _WIN32
-    _event = CreateEvent(NULL, isAutoReset ? FALSE : TRUE, isSignal ? TRUE : FALSE,
-                         NULL);
-#else
-    int ret = pthread_condattr_init(&_cond_cattr);
+    : _isSignalled(isSignal)
+    , _isAutoReset(isAutoReset) {
+  }
 
-    if (ret != 0) {
-      fprintf(stderr, "Failed to init condattr...\n");
-      fflush(stderr);
+  Event(const Event &) = delete;
+  Event &operator=(const Event &) = delete;
+
+  /**
+   * @brief Sets (isSignal true) or clears (false) the event.
+   */
+  void set(bool isSignal = true) {
+    {
+      std::lock_guard<std::mutex> lock(_mutex);
+      _isSignalled = isSignal;
     }
 
-    ret = pthread_condattr_setclock(&_cond_cattr, CLOCK_MONOTONIC);
-    pthread_mutex_init(&_cond_locker, NULL);
-    ret =  pthread_cond_init(&_cond_var, &_cond_cattr);
-#endif
-  }
+    if (!isSignal) {
+      return;
+    }
 
-  ~ Event() {
-    release();
-  }
-
-  void set(bool isSignal = true) 
-  {
-    if (isSignal) {
-#ifdef _WIN32
-      SetEvent(_event);
-#else
-      pthread_mutex_lock(&_cond_locker);
-      if (!_is_signalled) 
-      {
-        _is_signalled = true;
-        pthread_cond_signal(&_cond_var);
-      }
-      pthread_mutex_unlock(&_cond_locker);
-#endif
+    if (_isAutoReset) {
+      _cond.notify_one();
     } else {
-#ifdef _WIN32
-      ResetEvent(_event);
-#else
-      pthread_mutex_lock(&_cond_locker);
-      _is_signalled = false;
-      pthread_mutex_unlock(&_cond_locker);
-#endif
+      _cond.notify_all();
     }
   }
 
-  unsigned long wait(unsigned long timeout = 0xFFFFFFFF) {
-#ifdef _WIN32
+  /**
+   * @brief Waits until the event is set.
+   * @param timeout Milliseconds to wait (steady clock); WAIT_FOREVER blocks.
+   * @return EVENT_OK when the event was set (and, auto-reset, is now cleared), EVENT_TIMEOUT otherwise.
+   *         A spurious wakeup of the condition variable never ends the wait.
+   */
+  unsigned long wait(unsigned long timeout = WAIT_FOREVER) {
+    std::unique_lock<std::mutex> lock(_mutex);
+    auto isSet = [this] { return _isSignalled; };
 
-    switch (WaitForSingleObject(_event,
-                                timeout == 0xFFFFFFF ? INFINITE : (DWORD)timeout)) {
-      case WAIT_FAILED:
-        return EVENT_FAILED;
+    if (timeout == WAIT_FOREVER) {
+      _cond.wait(lock, isSet);
+    } else if (!_cond.wait_for(lock, std::chrono::milliseconds(timeout), isSet)) {
+      return EVENT_TIMEOUT;
+    }
 
-      case WAIT_OBJECT_0:
-        return EVENT_OK;
-
-      case WAIT_TIMEOUT:
-        return EVENT_TIMEOUT;
+    if (_isAutoReset) {
+      _isSignalled = false;
     }
 
     return EVENT_OK;
-#else
-    unsigned long ans = EVENT_OK;
-    pthread_mutex_lock(&_cond_locker);
-
-    if (!_is_signalled) 
-    {
-      if (timeout == 0xFFFFFFFF) {
-        pthread_cond_wait(&_cond_var, &_cond_locker);
-      } else {
-        struct timespec wait_time;
-        clock_gettime(CLOCK_MONOTONIC, &wait_time);
-
-        wait_time.tv_sec += timeout / 1000;
-        wait_time.tv_nsec += (timeout % 1000) * 1000000ULL;
-        if (wait_time.tv_nsec >= 1000000000) {
-          ++wait_time.tv_sec;
-          wait_time.tv_nsec -= 1000000000;
-        }
-
-        switch (pthread_cond_timedwait(&_cond_var, &_cond_locker, &wait_time)) 
-        {
-          case 0:
-            // signalled
-            break;
-
-          case ETIMEDOUT:
-            // time up
-            ans = EVENT_TIMEOUT;
-            goto _final;
-            break;
-
-          default:
-            ans = EVENT_FAILED;
-            goto _final;
-        }
-      }
-    }
-
-    assert(_is_signalled);
-
-    if (_isAutoReset) {
-      _is_signalled = false;
-    }
-
-_final:
-    pthread_mutex_unlock(&_cond_locker);
-
-    return ans;
-#endif
-
-  }
- protected:
-
-  void release() {
-#ifdef _WIN32
-    CloseHandle(_event);
-#else
-    pthread_condattr_destroy(&_cond_cattr);
-    pthread_mutex_destroy(&_cond_locker);
-    pthread_cond_destroy(&_cond_var);
-#endif
   }
 
-#ifdef _WIN32
-  HANDLE _event;
-#else
-  pthread_condattr_t     _cond_cattr;
-  pthread_cond_t         _cond_var;
-  pthread_mutex_t        _cond_locker;
-  bool                   _is_signalled;
-  bool                   _isAutoReset;
-#endif
+ private:
+  std::mutex _mutex;
+  std::condition_variable _cond;
+  bool _isSignalled;
+  const bool _isAutoReset;
 };
 
+/**
+ * @brief Locks a Locker for the lifetime of the object.
+ */
 class ScopedLocker {
- public :
-  explicit ScopedLocker(Locker &l): _binded(l) {
-    _binded.lock();
+ public:
+  explicit ScopedLocker(Locker &l)
+    : _binded(l)
+    , _owned(l.lock() == Locker::LOCK_OK) {
   }
 
-  void forceUnlock() {
-    _binded.unlock();
+  ScopedLocker(const ScopedLocker &) = delete;
+  ScopedLocker &operator=(const ScopedLocker &) = delete;
+
+  /// Unlocks early; the destructor then leaves the mutex alone.
+  void forceUnlock(void) {
+    if (_owned) {
+      _binded.unlock();
+      _owned = false;
+    }
   }
+
   ~ScopedLocker() {
-    _binded.unlock();
+    forceUnlock();
   }
+
+ private:
   Locker &_binded;
+  bool _owned;
 };
 
 }//base
 }//core
 }//ydlidar
-
-

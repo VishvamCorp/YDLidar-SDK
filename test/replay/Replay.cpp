@@ -69,58 +69,6 @@ std::uint64_t fnv1a(std::uint64_t hash, std::uint32_t value) {
     return hash;
 }
 
-/**
- * @brief Sets the options the ROS node sets, with the values of the Restocking robot's lidar.yaml.
- */
-void configureRestockingX2(CYdLidar &lidar, const std::string &port, bool fixedResolution, int fixedSize) {
-    const std::string ignore = "-121.4,-69.5,-56.5,-46.5";
-    lidar.setlidaropt(LidarPropSerialPort, port.c_str(), static_cast<int>(port.size()));
-    lidar.setlidaropt(LidarPropIgnoreArray, ignore.c_str(), static_cast<int>(ignore.size()));
-
-    int intValue = 115200;
-    lidar.setlidaropt(LidarPropSerialBaudrate, &intValue, sizeof(int));
-    intValue = TYPE_TRIANGLE;
-    lidar.setlidaropt(LidarPropLidarType, &intValue, sizeof(int));
-    intValue = YDLIDAR_TYPE_SERIAL;
-    lidar.setlidaropt(LidarPropDeviceType, &intValue, sizeof(int));
-    intValue = 3;
-    lidar.setlidaropt(LidarPropSampleRate, &intValue, sizeof(int));
-    intValue = 4;
-    lidar.setlidaropt(LidarPropAbnormalCheckCount, &intValue, sizeof(int));
-    intValue = 0;
-    lidar.setlidaropt(LidarPropIntenstiyBit, &intValue, sizeof(int));
-
-    if (!lidar.setlidaropt(LidarPropFixedSize, &fixedSize, sizeof(int))) {
-        throw std::invalid_argument("Fixed size must be 0 or at least 2");
-    }
-
-    bool boolValue = fixedResolution;
-    lidar.setlidaropt(LidarPropFixedResolution, &boolValue, sizeof(bool));
-    boolValue = false;
-    lidar.setlidaropt(LidarPropReversion, &boolValue, sizeof(bool));
-    boolValue = true;
-    lidar.setlidaropt(LidarPropInverted, &boolValue, sizeof(bool));
-    boolValue = true;
-    lidar.setlidaropt(LidarPropAutoReconnect, &boolValue, sizeof(bool));
-    boolValue = true;
-    lidar.setlidaropt(LidarPropSingleChannel, &boolValue, sizeof(bool));
-    boolValue = false;
-    lidar.setlidaropt(LidarPropIntenstiy, &boolValue, sizeof(bool));
-    boolValue = true;
-    lidar.setlidaropt(LidarPropSupportMotorDtrCtrl, &boolValue, sizeof(bool));
-    lidar.setEnableDebug(false);
-
-    float floatValue = 180.0F;
-    lidar.setlidaropt(LidarPropMaxAngle, &floatValue, sizeof(float));
-    floatValue = -180.0F;
-    lidar.setlidaropt(LidarPropMinAngle, &floatValue, sizeof(float));
-    floatValue = 12.0F;
-    lidar.setlidaropt(LidarPropMaxRange, &floatValue, sizeof(float));
-    floatValue = 0.1F;
-    lidar.setlidaropt(LidarPropMinRange, &floatValue, sizeof(float));
-    floatValue = 11.0F;
-    lidar.setlidaropt(LidarPropScanFrequency, &floatValue, sizeof(float));
-}
 
 /**
  * @brief Cells of the node's LaserScan (ydlidar_ros2_node.cpp): lround((max - min) / increment) + 1.
@@ -234,6 +182,56 @@ void evaluateGrid(const LaserScan &scan, GridStats &stats, int amclMaxBeams) {
 }
 
 }  // namespace
+
+void configureRestockingX2(CYdLidar &lidar, const std::string &port, bool fixedResolution, int fixedSize) {
+    const std::string ignore = "-121.4,-69.5,-56.5,-46.5";
+    lidar.setlidaropt(LidarPropSerialPort, port.c_str(), static_cast<int>(port.size()));
+    lidar.setlidaropt(LidarPropIgnoreArray, ignore.c_str(), static_cast<int>(ignore.size()));
+
+    int intValue = 115200;
+    lidar.setlidaropt(LidarPropSerialBaudrate, &intValue, sizeof(int));
+    intValue = TYPE_TRIANGLE;
+    lidar.setlidaropt(LidarPropLidarType, &intValue, sizeof(int));
+    intValue = YDLIDAR_TYPE_SERIAL;
+    lidar.setlidaropt(LidarPropDeviceType, &intValue, sizeof(int));
+    intValue = 3;
+    lidar.setlidaropt(LidarPropSampleRate, &intValue, sizeof(int));
+    intValue = 4;
+    lidar.setlidaropt(LidarPropAbnormalCheckCount, &intValue, sizeof(int));
+    intValue = 0;
+    lidar.setlidaropt(LidarPropIntenstiyBit, &intValue, sizeof(int));
+
+    if (!lidar.setlidaropt(LidarPropFixedSize, &fixedSize, sizeof(int))) {
+        throw std::invalid_argument("Fixed size must be 0 or at least 2");
+    }
+
+    bool boolValue = fixedResolution;
+    lidar.setlidaropt(LidarPropFixedResolution, &boolValue, sizeof(bool));
+    boolValue = false;
+    lidar.setlidaropt(LidarPropReversion, &boolValue, sizeof(bool));
+    boolValue = true;
+    lidar.setlidaropt(LidarPropInverted, &boolValue, sizeof(bool));
+    boolValue = true;
+    lidar.setlidaropt(LidarPropAutoReconnect, &boolValue, sizeof(bool));
+    boolValue = true;
+    lidar.setlidaropt(LidarPropSingleChannel, &boolValue, sizeof(bool));
+    boolValue = false;
+    lidar.setlidaropt(LidarPropIntenstiy, &boolValue, sizeof(bool));
+    boolValue = true;
+    lidar.setlidaropt(LidarPropSupportMotorDtrCtrl, &boolValue, sizeof(bool));
+    lidar.setEnableDebug(false);
+
+    float floatValue = 180.0F;
+    lidar.setlidaropt(LidarPropMaxAngle, &floatValue, sizeof(float));
+    floatValue = -180.0F;
+    lidar.setlidaropt(LidarPropMinAngle, &floatValue, sizeof(float));
+    floatValue = 12.0F;
+    lidar.setlidaropt(LidarPropMaxRange, &floatValue, sizeof(float));
+    floatValue = 0.1F;
+    lidar.setlidaropt(LidarPropMinRange, &floatValue, sizeof(float));
+    floatValue = 11.0F;
+    lidar.setlidaropt(LidarPropScanFrequency, &floatValue, sizeof(float));
+}
 
 ReplayResult runReplay(const ReplayOptions &options) {
     if (options.seconds <= 0.0) {

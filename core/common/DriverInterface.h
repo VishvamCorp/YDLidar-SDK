@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <atomic>
 #include <map>
 #include <thread>
 #include <core/base/v8stdint.h>
@@ -612,10 +613,12 @@ namespace ydlidar
 
       protected:
         /* Variable for LIDAR compatibility */
+        // The flags below are written by the parse thread and read by the caller (and back): atomic, not plain
+        // bool, or every read is a data race.
         /// LiDAR Scanning state
-        bool m_isScanning = false;
+        std::atomic<bool> m_isScanning{false};
         /// LiDAR connected state
-        bool m_isConnected = false;
+        std::atomic<bool> m_isConnected{false};
         /// Scan Data Event
         Event _dataEvent;
         /// Data Locker（不支持嵌套）
@@ -647,13 +650,13 @@ namespace ydlidar
         ///
         int retryCount = 0;
         /// auto reconnect
-        bool isAutoReconnect = true;
+        std::atomic<bool> isAutoReconnect{true};
         /// auto connecting state
-        bool isAutoconnting = false;
+        std::atomic<bool> isAutoconnting{false};
         lidarConfig m_config;
 
-        /// number of last error
-        DriverError m_driverErrno;
+        /// number of last error (set by both threads; read without _error_lock by the drivers)
+        std::atomic<DriverError> m_driverErrno{NoError};
 
         /// invalid node count
         int m_InvalidNodeCount = 0;

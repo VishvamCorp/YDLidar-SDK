@@ -225,12 +225,11 @@ void YDlidarDriver::disconnect() {
 
 void YDlidarDriver::disableDataGrabbing() {
     m_isScanning = false;
+    _scanThread.request_stop();
     _dataEvent.set();
-    // _thread.join();
 
-    if (m_thread.joinable()) {
-        m_thread.join();
-        m_thread = std::thread();
+    if (_scanThread.joinable()) {
+        _scanThread.join();
     }
 }
 
@@ -518,7 +517,7 @@ void YDlidarDriver::CheckLaserStatus() {
 }
 
 // Main function for scan data parsing thread
-int YDlidarDriver::cacheScanData() {
+int YDlidarDriver::cacheScanData(std::stop_token stop) {
     node_info local_buf[TRI_PACKMAXNODES];
     size_t    count = TRI_PACKMAXNODES;
     node_info local_scan[MAX_SCAN_NODES];
@@ -532,9 +531,7 @@ int YDlidarDriver::cacheScanData() {
     m_heartbeat_ts          = getms();
     bool m_last_frame_valid = false;
 
-    m_isScanning = true;
-
-    while (m_isScanning) {
+    while (!stop.stop_requested()) {
         count = TRI_PACKMAXNODES;
         ans   = waitScanData(local_buf, count, DEFAULT_TIMEOUT / 2);
         if (!IS_OK(ans)) {
@@ -1618,14 +1615,18 @@ result_t YDlidarDriver::stopScan(uint32_t timeout) {
 }
 
 result_t YDlidarDriver::createThread() {
-    m_thread = std::thread(&YDlidarDriver::cacheScanData, this);
-    if (!m_thread.joinable()) {
+    // Scanning before the thread runs: a disableDataGrabbing() right after this call must not be undone by the
+    // thread setting the flag at its start (the old thread did, and then never stopped).
+    m_isScanning = true;
+    _scanThread  = std::jthread([this](std::stop_token stop) { cacheScanData(stop); });
+    if (!_scanThread.joinable()) {
+        m_isScanning = false;
         logger.error("Fail to create thread");
         return RESULT_FAIL;
     }
 
     std::ostringstream oss;
-    oss << "Create thread 0x" << std::hex << m_thread.get_id();
+    oss << "Create thread 0x" << std::hex << _scanThread.get_id();
     logger.info(oss.str());
 
     return RESULT_OK;
