@@ -61,7 +61,6 @@ YDlidarDriver::YDlidarDriver(uint8_t type)
     sample_rate           = 5000;
     m_PointTime           = 1e9 / 5000;
     trans_delay           = 0;
-    scan_frequence        = 0;
     m_sampling_rate       = -1;
     model                 = YDLIDAR_S2PRO;
     retryCount            = 0;
@@ -70,37 +69,16 @@ YDlidarDriver::YDlidarDriver(uint8_t type)
     m_LidarType           = TYPE_TRIANGLE;
     m_DeviceType          = type;
 
-    // Parsing parameters
-    PackageSampleBytes  = 2;
-    IntervalSampleAngle = 0.0;
-    FirstSampleAngle    = 0;
-    LastSampleAngle     = 0;
-    CheckSum            = 0;
-    CheckSumCal         = 0;
-    SampleNumlAndCTCal  = 0;
-    LastSampleAngleCal  = 0;
-    CheckSumResult      = true;
-    Valu8Tou16          = 0;
-    ct                  = CT_Normal;
-    nowPackageNum       = 0;
-    package_Sample_Num  = 0;
-
     last_device_byte  = 0x00;
     asyncRecvPos      = 0;
     async_size        = 0;
     headerBuffer      = reinterpret_cast<uint8_t *>(&header_);
     healthBuffer      = reinterpret_cast<uint8_t *>(&health_);
-    nodeIndex         = 0;
-    globalRecvBuffer  = new uint8_t[sizeof(tof_node_package)];
     scan_node_buf     = new node_info[MAX_SCAN_NODES];
-    package_index     = 0;
-    has_package_error = false;
 
     get_device_health_success       = false;
     m_HasDeviceInfo                 = EPT_None;
-    IntervalSampleAngle_LastPackage = 0.0;
     m_heartbeat_ts                  = getms();
-    m_BlockRevSize                  = 0;
 }
 
 YDlidarDriver::~YDlidarDriver() {
@@ -121,11 +99,6 @@ YDlidarDriver::~YDlidarDriver() {
 
     {
         ScopedLocker l(_lock);
-        if (globalRecvBuffer) {
-            delete[] globalRecvBuffer;
-            globalRecvBuffer = NULL;
-        }
-
         if (scan_node_buf) {
             delete[] scan_node_buf;
             scan_node_buf = NULL;
@@ -649,511 +622,76 @@ result_t YDlidarDriver::waitDevicePackage(uint32_t timeout) {
     return ret;
 }
 
-void YDlidarDriver::checkBlockStatus(uint8_t currentByte) {
-    switch (m_BlockRevSize) {
-        case 0:
-            if (currentByte == LIDAR_ANS_SYNC_BYTE1) {
-                m_BlockRevSize++;
-            }
-
-            break;
-
-        case 1:
-            if (currentByte == LIDAR_ANS_SYNC_BYTE2) {
-                setDriverError(BlockError);
-                m_BlockRevSize = 0;
-            }
-
-            break;
-
-        default:
-            break;
-    }
-}
-
-result_t YDlidarDriver::parseResponseHeader(uint8_t *packageBuffer, uint32_t timeout) {
-    int      recvPos      = 0;
-    uint32_t startTs      = getms();
-    uint32_t waitTime     = 0;
-    m_BlockRevSize        = 0;
-    package_Sample_Num    = 0;
-    uint8_t  package_type = 0;
-    result_t ans          = RESULT_TIMEOUT;
+result_t YDlidarDriver::readFrame(uint32_t timeout) {
+    const uint32_t startTs  = getms();
+    uint32_t       waitTime = 0;
 
     while ((waitTime = getms() - startTs) <= timeout) {
-        size_t remainSize = TRI_PACKHEADSIZE - recvPos;
-        size_t recvSize   = 0;
-        ans               = waitForData(remainSize, timeout - waitTime, &recvSize);
+        const size_t wanted   = _frameParser.bytesWanted();
+        size_t       recvSize = 0;
+        result_t     ans      = waitForData(wanted, timeout - waitTime, &recvSize);
+        if (IS_OK(ans)) {
+            recvSize = std::min(recvSize, wanted);
+            ans      = getData(_frameReadBuffer.data(), recvSize);
+        }
+
         if (!IS_OK(ans)) {
+            // The rest of a frame begun before the gap would be glued to whatever comes after it.
+            _frameParser.dropPartial();
             return ans;
         }
 
-        if (recvSize > remainSize) {
-            recvSize = remainSize;
+        const auto result = _frameParser.push(std::span<const uint8_t>(_frameReadBuffer.data(), recvSize), getTime());
+
+        if (result.commandAnswerSeen) {
+            setDriverError(BlockError);
         }
 
-        ans = getData(globalRecvBuffer, recvSize);
-
-        for (size_t pos = 0; pos < recvSize; ++pos) {
-            uint8_t currentByte = globalRecvBuffer[pos];
-            switch (recvPos) {
-                case 0:
-                    if (currentByte != PH1) {
-                        checkBlockStatus(currentByte);
-                        continue;
-                    }
-                    break;
-
-                case 1: {
-                    CheckSumCal = PH;
-                    if (currentByte == PH2) {
-                        if (m_driverErrno == BlockError) {
-                            setDriverError(NoError);
-                        }
-                    } else if (currentByte == PH1) {  // Prevent consecutive 0xAA
-                        continue;
-                    } else if (currentByte == PH3) {  // Timestamp identifier
-                        recvPos        = 0;
-                        size_t lastPos = pos - 1;
-                        // Parse timestamp (total 8 bytes)
-                        size_t remainSize = 0;  // Calculate remaining bytes to read
-                        if (recvSize - pos + 1 < SIZE_STAMPPACKAGE) {
-                            remainSize = SIZE_STAMPPACKAGE - (recvSize - pos + 1);
-                        }
-                        if (remainSize > 0) {
-                            size_t lastSize = recvSize;
-                            ans             = waitForData(remainSize, timeout - waitTime, &recvSize);
-                            if (!IS_OK(ans)) {
-                                return ans;
-                            }
-
-                            if (recvSize > remainSize) {
-                                recvSize = remainSize;
-                            }
-
-                            getData(&globalRecvBuffer[lastSize], recvSize);
-                            recvSize += lastSize;
-                            pos = TRI_PACKHEADSIZE;
-                        } else {
-                            pos += 6;
-                        }
-                        // Timestamp checksum detection
-                        uint8_t csc = 0;  // Calculate checksum
-                        uint8_t csr = 0;  // Actual checksum
-                        for (size_t i = 0; i < SIZE_STAMPPACKAGE; ++i) {
-                            if (i == 2) {
-                                csr = globalRecvBuffer[lastPos + i];
-                            } else {
-                                csc ^= globalRecvBuffer[lastPos + i];
-                            }
-                        }
-
-                        if (csc != csr) {
-                            logger.error(fmt::format("Checksum error c[0x{:02X}] != r[0x{:02X}]", csc, csr));
-                        } else {
-                            stamp_package sp;
-                            memcpy(&sp, &globalRecvBuffer[lastPos], SIZE_STAMPPACKAGE);
-                            stamp = uint64_t(sp.stamp) * 1000000;  // Convert milliseconds to nanoseconds requires ×1000000
-
-                            // debug("stamp: 0x%"PRIx64" -> 0x%"PRIx64"", sp.stamp, stamp);
-                            // Test scan duration
-                            // static uint32_t s_scanTime = 0;
-                            // if (s_scanTime > 0)
-                            // {
-                            //     uint32_t dt = sp.stamp - s_scanTime;
-                            //     if (dt < 44 || dt > 57)
-                            //     {
-                            // error("Single frame duration [%u] ms exceeds range [%u~%u]",
-                            //     dt, 44, 57);
-                            //     }
-                            // }
-                            // s_scanTime = sp.stamp;
-                        }
-                        continue;
-                    } else {
-                        has_package_error = true;
-                        recvPos           = 0;
-                        continue;
-                    }
-                    break;
-                }
-                case 2:
-                    SampleNumlAndCTCal = currentByte;
-                    package_type       = currentByte & 0x01;  // Whether it is a zero position package identifier
-                    if (package_type == CT_RingStart) {
-                        scan_frequence = (currentByte & 0xFE) >> 1;
-                    }
-                    break;
-
-                case 3:
-                    SampleNumlAndCTCal += (currentByte * 0x100);
-                    package_Sample_Num = currentByte;
-                    if (package_Sample_Num > TRI_PACKMAXNODES) {
-                        logger.warning(fmt::format("Current pack point count {} too big", package_Sample_Num));
-                        recvPos = 0;
-                        continue;
-                    }
-                    break;
-
-                case 4:
-                    if (currentByte & LIDAR_RESP_CHECKBIT) {
-                        FirstSampleAngle = currentByte;
-                    } else {
-                        has_package_error = true;
-                        recvPos           = 0;
-                        continue;
-                    }
-                    break;
-
-                case 5:
-                    FirstSampleAngle += currentByte * 0x100;
-                    CheckSumCal ^= FirstSampleAngle;
-                    FirstSampleAngle = FirstSampleAngle >> 1;
-                    break;
-
-                case 6:
-                    if (currentByte & LIDAR_RESP_CHECKBIT) {
-                        LastSampleAngle = currentByte;
-                    } else {
-                        has_package_error = true;
-                        recvPos           = 0;
-                        continue;
-                    }
-
-                    break;
-
-                case 7:
-                    LastSampleAngle    = currentByte * 0x100 + LastSampleAngle;
-                    LastSampleAngleCal = LastSampleAngle;
-                    LastSampleAngle    = LastSampleAngle >> 1;
-
-                    if (package_Sample_Num == 1) {
-                        IntervalSampleAngle = 0;
-                    } else {
-                        if (LastSampleAngle < FirstSampleAngle) {
-                            if ((FirstSampleAngle > 270 * 64) && (LastSampleAngle < 90 * 64)) {
-                                IntervalSampleAngle =
-                                    (float)((360 * 64 + LastSampleAngle - FirstSampleAngle) / ((package_Sample_Num - 1) * 1.0));
-                                IntervalSampleAngle_LastPackage = IntervalSampleAngle;
-                            } else {
-                                IntervalSampleAngle = IntervalSampleAngle_LastPackage;
-                            }
-                        } else {
-                            IntervalSampleAngle = (float)((LastSampleAngle - FirstSampleAngle) / ((package_Sample_Num - 1) * 1.0));
-                            IntervalSampleAngle_LastPackage = IntervalSampleAngle;
-                        }
-                    }
-                    break;
-
-                case 8:
-                    CheckSum = currentByte;
-                    break;
-                case 9:
-                    CheckSum += (currentByte * 0x100);
-                    break;
-            }
-
-            packageBuffer[recvPos++] = currentByte;
+        if (result.frameHeaderSeen && m_driverErrno == BlockError) {
+            setDriverError(NoError);
         }
 
-        if (recvPos == TRI_PACKHEADSIZE) {
-            ans = RESULT_OK;
-            break;
+        if (result.oversizedCount > 0) {
+            logger.warning(fmt::format("Current pack point count {} too big", result.oversizedCount));
         }
 
-        ans = RESULT_TIMEOUT;
-    }
-
-    return ans;
-}
-
-result_t YDlidarDriver::parseResponseScanData(uint8_t *packageBuffer, uint32_t timeout) {
-    int      recvPos  = 0;
-    uint32_t startTs  = getms();
-    uint32_t waitTime = 0;
-    result_t ans      = RESULT_TIMEOUT;
-
-    while ((waitTime = getms() - startTs) <= timeout) {
-        size_t remainSize = package_Sample_Num * PackageSampleBytes - recvPos;
-        size_t recvSize   = 0;
-        ans               = waitForData(remainSize, timeout - waitTime, &recvSize);
-
-        if (!IS_OK(ans)) {
-            return ans;
+        if (result.stampChecksumErrors > 0) {
+            logger.error(fmt::format("Checksum error c[0x{:02X}] != r[0x{:02X}]", result.stampChecksumComputed,
+                                     result.stampChecksumReceived));
         }
 
-        if (recvSize > remainSize) {
-            recvSize = remainSize;
+        if (!result.frameReady) {
+            continue;
         }
 
-        getData(globalRecvBuffer, recvSize);
+        const TriangleFrame &frame = _frameParser.frame();
 
-        for (size_t pos = 0; pos < recvSize; ++pos) {
-            if (m_intensities && !isTOFLidar(m_LidarType)) {
-                if (recvPos % 3 == 2) {
-                    Valu8Tou16 += globalRecvBuffer[pos] * 0x100;
-                    CheckSumCal ^= Valu8Tou16;
-                } else if (recvPos % 3 == 1) {
-                    Valu8Tou16 = globalRecvBuffer[pos];
-                } else {
-                    CheckSumCal ^= globalRecvBuffer[pos];
-                }
-            } else {
-                if (recvPos % 2 == 1) {
-                    Valu8Tou16 += globalRecvBuffer[pos] * 0x100;
-                    CheckSumCal ^= Valu8Tou16;
-                } else {
-                    Valu8Tou16 = globalRecvBuffer[pos];
-                }
-            }
-
-            packageBuffer[TRI_PACKHEADSIZE + recvPos] = globalRecvBuffer[pos];
-            recvPos++;
+        if (!frame.checksumOk) {
+            logger.error(fmt::format("Check Sum 0x{:04X} != 0x{:04X}", frame.checksumComputed, frame.checksumReceived));
         }
 
-        if (package_Sample_Num * PackageSampleBytes == recvPos) {
-            ans = RESULT_OK;
-            break;
+        m_InvalidNodeCount += frame.rangedNodes;
+
+        if (frame.count > 0) {
+            return RESULT_OK;
         }
     }
 
-    if (package_Sample_Num * PackageSampleBytes != recvPos) {
-        return RESULT_FAIL;
-    }
-
-    return ans;
-}
-
-// Parse timestamp data (Cloud Whale Lidar)
-bool YDlidarDriver::parseStampData(uint32_t timeout) {
-    // If there is no timestamp data, return directly
-    if (!hasStamp) {
-        return true;
-    }
-
-    // Cloud Whale Lidar appends 8-byte timestamp data after the zero position package, in nanoseconds
-    result_t ans  = RESULT_TIMEOUT;
-    int      size = sizeof(uint64_t);
-    size_t   ws   = size;
-    size_t   rs   = 0;
-    ans           = waitForData(ws, timeout, &rs);
-    if (!IS_OK(ans)) {
-        return false;
-    }
-
-    if (rs > ws) {
-        rs = ws;
-    }
-
-    getData(globalRecvBuffer, rs);
-    // Check if the 8 bytes of data contain AA55, if so, it means there is no timestamp data currently
-    int pos = 0;
-    for (size_t i = 0; i < rs; ++i) {
-        uint8_t c = globalRecvBuffer[i];
-        switch (pos) {
-            case 0: {
-                if (c != PH1) {
-                    continue;
-                }
-                break;
-            }
-            case 1: {
-                if (c != PH2) {
-                    pos = 0;
-                    continue;
-                }
-                hasStamp = false;
-                break;
-            }
-        }
-    }
-    if (hasStamp) {
-        memcpy(&stamp, globalRecvBuffer, size);
-        // debug("SCL stamp: %llu 0x%"PRIx64"", stamp, stamp);
-    }
-
-    return hasStamp;
+    return RESULT_TIMEOUT;
 }
 
 result_t YDlidarDriver::waitPackage(node_info *node, uint32_t timeout) {
-    node->index     = 255;
-    node->scanFreq  = 0;
-    node->error     = 0;
-    node->debugInfo = 0xff;
-
-    if (nodeIndex == 0) {
-        uint8_t *packageBuffer = (m_intensities) ? (isTOFLidar(m_LidarType) ? (uint8_t *)&tof_package.head : (uint8_t *)&package.head)
-                                                 : (uint8_t *)&packages.head;
-        result_t ans           = parseResponseHeader(packageBuffer, timeout);
+    if (_frameNode >= _frameParser.frame().count) {
+        const result_t ans = readFrame(timeout);
         if (!IS_OK(ans)) {
             return ans;
         }
-        ans = parseResponseScanData(packageBuffer, timeout);
-        if (!IS_OK(ans)) {
-            return ans;
-        }
-        calcuteCheckSum(node);
-        calcutePackageCT();
 
-        // if ((ct & 0x01) == CT_RingStart)
-        //   parseStampData(); //Parse timestamp
+        _frameNode = 0;
     }
 
-    parseNodeDebugFromBuffer(node);  // Parse debug information
-    parseNodeFromeBuffer(node);      // Parse point data
+    *node = _frameParser.frame().nodes[_frameNode++];
     return RESULT_OK;
-}
-
-void YDlidarDriver::calcuteCheckSum(node_info *node) {
-    CheckSumCal ^= SampleNumlAndCTCal;
-    CheckSumCal ^= LastSampleAngleCal;
-
-    if (CheckSumCal != CheckSum) {
-        CheckSumResult    = false;
-        has_package_error = true;
-        node->error       = 1;
-        logger.error(fmt::format("Check Sum 0x{:04X} != 0x{:04X}", CheckSumCal, CheckSum));
-    } else {
-        CheckSumResult = true;
-    }
-}
-
-void YDlidarDriver::calcutePackageCT() {
-    if (m_intensities) {
-        if (isTOFLidar(m_LidarType)) {
-            ct            = tof_package.ct;
-            nowPackageNum = tof_package.count;
-        } else {
-            ct            = package.ct;
-            nowPackageNum = package.count;
-        }
-    } else {
-        ct            = packages.ct;
-        nowPackageNum = packages.count;
-    }
-    // debug("S2 pack points %u", nowPackageNum);
-}
-
-void YDlidarDriver::parseNodeDebugFromBuffer(node_info *node) {
-    if ((ct & 0x01) == CT_Normal) {
-        node->sync      = NODE_UNSYNC;
-        node->debugInfo = 0xff;
-
-        if (!has_package_error) {
-            if (nodeIndex == 0) {
-                package_index++;
-                node->debugInfo = (ct >> 1);
-                node->index     = package_index;
-            }
-        } else {
-            node->error   = 1;
-            node->index   = 255;
-            package_index = 0xff;
-        }
-    } else {
-        node->sync    = NODE_SYNC;
-        package_index = 0;
-
-        // debug("start angle %f end angle %f",
-        // float(FirstSampleAngle) / 64.0,
-        // float(LastSampleAngle) / 64.0);
-
-        if (CheckSumResult) {
-            has_package_error = false;
-            node->index       = package_index;
-            node->debugInfo   = (ct >> 1);
-            node->scanFreq    = scan_frequence;
-        }
-    }
-}
-
-void YDlidarDriver::parseNodeFromeBuffer(node_info *node) {
-    int32_t correctAngle = 0;
-    node->qual           = Node_Default_Quality;
-    node->delayTime      = 0;
-    node->stamp          = stamp ? stamp : getTime();
-    node->scanFreq       = scan_frequence;
-    node->is             = 0;
-
-    if (CheckSumResult) {
-        if (m_intensities)  // If intensity data is included
-        {
-            if (isTriangleLidar(m_LidarType)) {
-                if (8 == m_intensityBit) {
-                    node->qual = uint16_t(package.nodes[nodeIndex].qual);
-                } else {
-                    node->qual = ((uint16_t)((package.nodes[nodeIndex].dist & 0x03) << LIDAR_RESP_ANGLE_SAMPLE_SHIFT) |
-                                  (package.nodes[nodeIndex].qual));
-                }
-
-                node->dist = package.nodes[nodeIndex].dist & 0xfffc;
-                node->is   = package.nodes[nodeIndex].dist & 0x0003;
-
-                // debug("%d d:%u", nodeIndex, node->dist);
-            } else {
-                node->qual = tof_package.nodes[nodeIndex].qual;
-                node->dist = tof_package.nodes[nodeIndex].dist;
-            }
-        } else  // If intensity data is not included
-        {
-            node->dist = packages.nodes[nodeIndex];
-
-            if (isTriangleLidar(m_LidarType)) {
-                node->qual = ((uint16_t)(0xfc | packages.nodes[nodeIndex] & 0x0003)) << LIDAR_RESP_QUALITY_SHIFT;
-            }
-        }
-
-        if (node->dist != 0) {
-            // debug("has angle 2nd parse %d %d", m_LidarType, model);
-            if (isOctaveLidar(model)) {
-                correctAngle =
-                    (int32_t)(((atan(((21.8 * (155.3 - (node->dist / 2.0))) / 155.3) / (node->dist / 2.0))) * 180.0 / 3.1415) * 64.0);
-            } else if (isSCLLidar(m_LidarType) || isSCLLidar2(model)) {
-                // Second-stage angle parsing formula for SCL lidar
-                // correctAngle = int32_t(asin(17.8 / node->dist) * 180.0 / M_PI * 64.0);
-                correctAngle = int32_t(atan(17.8 / (node->dist / 4.0)) * 180.0 / M_PI * 64.0);
-                // debug("SCL correct angle [%d]", correctAngle);
-            } else if (isTriangleLidar(m_LidarType) && !isTminiLidar(model) &&  // Skip second-stage angle parsing for Tmini lidar
-                       !isR3Lidar(model))                                       // Skip second-stage angle parsing for R3 lidar
-            {
-                correctAngle =
-                    (int32_t)(((atan(((21.8 * (155.3 - (node->dist / 4.0))) / 155.3) / (node->dist / 4.0))) * 180.0 / 3.1415) * 64.0);
-            } else {
-                // debug("no angle 2nd parse");
-            }
-
-            m_InvalidNodeCount++;
-        } else {
-            correctAngle = 0;
-        }
-
-        float sampleAngle = IntervalSampleAngle * nodeIndex;
-
-        if ((FirstSampleAngle + sampleAngle + correctAngle) < 0) {
-            node->angle =
-                (((uint16_t)(FirstSampleAngle + sampleAngle + correctAngle + 23040)) << LIDAR_RESP_ANGLE_SHIFT) + LIDAR_RESP_CHECKBIT;
-        } else {
-            if ((FirstSampleAngle + sampleAngle + correctAngle) > 23040) {
-                node->angle =
-                    (((uint16_t)(FirstSampleAngle + sampleAngle + correctAngle - 23040)) << LIDAR_RESP_ANGLE_SHIFT) + LIDAR_RESP_CHECKBIT;
-            } else {
-                node->angle = (((uint16_t)(FirstSampleAngle + sampleAngle + correctAngle)) << LIDAR_RESP_ANGLE_SHIFT) + LIDAR_RESP_CHECKBIT;
-            }
-        }
-    } else {
-        node->sync     = NODE_UNSYNC;
-        node->qual     = Node_Default_Quality;
-        node->angle    = LIDAR_RESP_CHECKBIT;
-        node->dist     = 0;
-        node->scanFreq = 0;
-    }
-
-    nodeIndex++;
-
-    if (nodeIndex >= nowPackageNum) {
-        nodeIndex      = 0;
-        CheckSumResult = false;
-    }
 }
 
 result_t YDlidarDriver::waitScanData(node_info *nodebuffer, size_t &count, uint32_t timeout) {
@@ -1450,30 +988,8 @@ bool YDlidarDriver::getDeviceInfoEx(device_info &info, int type) {
 /* the set to signal quality                                            */
 /************************************************************************/
 void YDlidarDriver::setIntensities(const bool &isintensities) {
-    if (m_intensities != isintensities) {
-        if (globalRecvBuffer) {
-            delete[] globalRecvBuffer;
-            globalRecvBuffer = NULL;
-        }
-
-        if (isintensities && isTOFLidar(m_LidarType)) {
-            globalRecvBuffer = new uint8_t[sizeof(tof_node_package)];
-        } else {
-            globalRecvBuffer = new uint8_t[isintensities ? sizeof(tri_node_package2) : sizeof(tri_node_package)];
-        }
-    }
-
+    // The frame layout follows at the next createThread() (TriangleFrameParser::configure).
     m_intensities = isintensities;
-
-    if (m_intensities) {
-        if (isTOFLidar(m_LidarType)) {
-            PackageSampleBytes = 4;
-        } else {
-            PackageSampleBytes = 3;
-        }
-    } else {
-        PackageSampleBytes = 2;
-    }
 }
 
 /**
@@ -1545,7 +1061,6 @@ result_t YDlidarDriver::startScan(bool force, uint32_t timeout) {
         return RESULT_OK;
     }
 
-    hasStamp = true;
     stop();
     checkTransDelay();
     flushSerial();
@@ -1618,6 +1133,9 @@ result_t YDlidarDriver::createThread() {
     // Scanning before the thread runs: a disableDataGrabbing() right after this call must not be undone by the
     // thread setting the flag at its start (the old thread did, and then never stopped).
     m_isScanning = true;
+    _frameParser.configure(
+        TriangleFrameFormat{.intensities = m_intensities, .intensityBit = m_intensityBit, .lidarType = m_LidarType, .model = model});
+    _frameNode   = 0;
     _scanThread  = std::jthread([this](std::stop_token stop) { cacheScanData(stop); });
     if (!_scanThread.joinable()) {
         m_isScanning = false;

@@ -39,6 +39,7 @@
 #ifndef YDLIDAR_DRIVER_H
 #define YDLIDAR_DRIVER_H
 #include <stdlib.h>
+#include <array>
 #include <atomic>
 #include <map>
 #include <stop_token>
@@ -50,6 +51,7 @@
 #include <core/common/DriverInterface.h>
 #include <core/common/ydlidar_help.h>
 #include <core/logger/logger.hpp>
+#include "TriangleFrameParser.h"
 
 #if !defined(__cplusplus)
 #ifndef __cplusplus
@@ -406,29 +408,15 @@ class YDlidarDriver : public DriverInterface {
   result_t waitDevicePackage(uint32_t timeout = DEFAULT_TIMEOUT);
 
   /**
-   * @brief parseResponseHeader
-   * @param packageBuffer
-   * @param timeout
-   * @return
+   * @brief Reads the port into _frameParser until it completes a frame with samples.
+   * @param timeout ms for the whole frame
+   * @return RESULT_OK with the frame in _frameParser.frame(); RESULT_TIMEOUT / RESULT_FAIL as the port
    */
-  result_t parseResponseHeader(uint8_t *packageBuffer,
-                               uint32_t timeout = DEFAULT_TIMEOUT);
+  result_t readFrame(uint32_t timeout);
 
   /**
-   * @brief parseResponseScanData
-   * @param packageBuffer
-   * @param timeout
-   * @return
-   */
-  result_t parseResponseScanData(uint8_t *packageBuffer,
-                                 uint32_t timeout = DEFAULT_TIMEOUT);
-
-  //Parse timestamp data (Cloud Whale lidar)
-  bool parseStampData(uint32_t timeout = DEFAULT_TIMEOUT / 10);
-
-  /**
-  * @brief Unpacking \n
-  * @param[in] node lidar point information
+  * @brief Next node of the current frame, reading a new frame when it is used up \n
+  * @param[out] node lidar point information
   * @param[in] timeout     timeout
   */
   result_t waitPackage(node_info *node, uint32_t timeout = DEFAULT_TIMEOUT);
@@ -557,30 +545,6 @@ class YDlidarDriver : public DriverInterface {
    */
   void CheckLaserStatus();
 
-  /**
-   * @brief checkBlockStatus
-   */
-  void checkBlockStatus(uint8_t currentByte);
-
-  /**
-   * @brief calcuteCheckSum
-   * @param node
-   */
-  void calcuteCheckSum(node_info *node);
-  /**
-   * @brief calcutePackageCT
-   */
-  void calcutePackageCT();
-  /**
-   * @brief parseNodeDebugFromBuffer
-   */
-  void parseNodeDebugFromBuffer(node_info *node);
-
-  /**
-   * @brief parseNodeFromeBuffer
-   */
-  void parseNodeFromeBuffer(node_info *node);
-
   //Parse point cloud packet header
   result_t parseHeader(
     uint8_t &zero,
@@ -594,8 +558,6 @@ class YDlidarDriver : public DriverInterface {
  private:
   ydlidar::core::Log::Logger logger; ///< Logger instance
 
-  /// package sample bytes
-  int PackageSampleBytes;
   /// serial port
   std::unique_ptr<ChannelDevice> _serial;
   /// sampling inteval
@@ -606,34 +568,13 @@ class YDlidarDriver : public DriverInterface {
   int model;
   int sample_rate;
 
-  /// has intensity protocol package
-  tri_node_package2 package;
-  /// TOF Lidar has intensity protocol package
-  tof_node_package tof_package;
-  /// non-intensity protocol package
-  tri_node_package packages;
+  /// Scan frames from the port (parse thread only); its format is set by createThread().
+  TriangleFrameParser _frameParser;
+  /// Next node of _frameParser.frame() for waitPackage().
+  std::size_t _frameNode = 0;
+  /// Bytes read from the port for _frameParser.
+  std::array<uint8_t, TriangleFrameParser::MAX_FRAME_SIZE> _frameReadBuffer{};
 
-  float IntervalSampleAngle;
-  float IntervalSampleAngle_LastPackage;
-  /// First sample angle
-  uint16_t FirstSampleAngle;
-  /// last sample angle
-  uint16_t LastSampleAngle;
-  /// checksum
-  uint16_t CheckSum;
-  /// scan frequency
-  uint8_t scan_frequence;
-
-  uint16_t CheckSumCal;
-  uint16_t SampleNumlAndCTCal;
-  uint16_t LastSampleAngleCal;
-  bool CheckSumResult;
-  uint16_t Valu8Tou16;
-  uint8_t ct;
-  uint8_t nowPackageNum;
-  uint8_t package_Sample_Num;
-
-  uint8_t *globalRecvBuffer;
   bool has_device_header;
   uint8_t last_device_byte;
   int         asyncRecvPos;
@@ -645,16 +586,11 @@ class YDlidarDriver : public DriverInterface {
   uint8_t  *healthBuffer;
   bool get_device_health_success;
 
-  int package_index;
-  bool has_package_error;
   uint32_t m_heartbeat_ts;
   /// Data parsing thread (cacheScanData); stopped and joined by disableDataGrabbing or the destructor.
   std::jthread _scanThread;
-  uint8_t m_BlockRevSize;
 
   uint32_t m_dataPos = 0; //Track the current parsing position (used for intensity detection)
-  uint64_t stamp = 0; //Timestamp
-  bool hasStamp = true; //Whether timestamp data is available
 };
 
 }// namespace ydlidar

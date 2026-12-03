@@ -32,3 +32,11 @@ target_link_libraries(replay_test PRIVATE ydlidar_replay_lib ${GTEST_BOTH_LIBRAR
 
 add_test(NAME replay_test COMMAND replay_test)
 set_tests_properties(replay_test PROPERTIES TIMEOUT 120)
+
+#############################################################################
+# TriangleFrameParser on byte arrays (and on the recorded X2 stream).
+add_executable(triangle_parser_test parser/test_triangle_frame_parser.cpp)
+target_compile_definitions(triangle_parser_test PRIVATE YDLIDAR_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+target_link_libraries(triangle_parser_test PRIVATE ydlidar_replay_lib ${GTEST_BOTH_LIBRARIES})
+
+add_test(NAME triangle_parser_test COMMAND triangle_parser_test)
