@@ -68,6 +68,7 @@ typedef enum {
   LidarPropSampleRate,/**< lidar sample rate */
   LidarPropAbnormalCheckCount,/**< abnormal maximum check times */
   LidarPropIntenstiyBit,/**< lidar intensity bit count */
+  LidarPropFixedSize,/**< cells of the fixed-resolution scan; 0 measures them at start-up (legacy) */
   /* float properties */
   LidarPropMaxRange = 20,/**< lidar maximum range */
   LidarPropMinRange,/**< lidar minimum range */

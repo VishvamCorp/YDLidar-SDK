@@ -206,6 +206,23 @@ bool CYdLidar::setlidaropt(int optname, const void *optval, int optlen)
     m_IntensityBit = *(int *)(optval);
     break;
 
+  case LidarPropFixedSize:
+  {
+    const int cells = *(const int *)(optval);
+
+    // A grid needs two cells at least (angle_increment = fov / (cells - 1)); 0 keeps the legacy measurement.
+    if (cells == 0 || cells >= 2)
+    {
+      m_ConfiguredFixedSize = cells;
+    }
+    else
+    {
+      ret = false;
+    }
+
+    break;
+  }
+
   case LidarPropSupportMotorDtrCtrl:
     m_SupportMotorDtrCtrl = *(bool *)(optval);
     break;
@@ -354,6 +371,10 @@ bool CYdLidar::getlidaropt(int optname, void *optval, int optlen)
     break;
   case LidarPropIntenstiyBit:
     memcpy(optval, &m_IntensityBit, optlen);
+    break;
+
+  case LidarPropFixedSize:
+    memcpy(optval, &m_ConfiguredFixedSize, optlen);
     break;
 
   case LidarPropSupportMotorDtrCtrl:
@@ -648,7 +669,11 @@ bool CYdLidar::doProcessSimple(LaserScan &outscan)
     // If using fixed resolution
     if (m_FixedResolution)
     {
-      if (!isGSLidar(m_LidarType))
+      // A configured count never changes; the measured one is redone at every turnOn() and may differ
+      // between starts, which changes the scan length (slam_toolbox then drops every scan).
+      if (m_ConfiguredFixedSize > 0)
+        all_node_count = m_ConfiguredFixedSize;
+      else if (!isGSLidar(m_LidarType))
         all_node_count = m_FixedSize;
     }
 
@@ -785,7 +810,9 @@ bool CYdLidar::doProcessSimple(LaserScan &outscan)
 
     outscan.size = outscan.points.size(); // Keep original point cloud count
 
-    if (m_FixedResolution)
+    // With a configured count every point is kept: the consumer bins points by their angle, so trimming
+    // only cut the end of the revolution off and padding only repeated the last point.
+    if (m_FixedResolution && m_ConfiguredFixedSize == 0)
     {
       // Compare filtered point count with target count
       if (outscan.points.size() > all_node_count)
@@ -1180,7 +1207,12 @@ bool CYdLidar::checkLidarAbnormal()
       int total = accumulate(data.begin(), data.end(), 0);
       int mean = total / data.size(); // mean value
       m_FixedSize = (static_cast<int>((mean + 5) / 10)) * 10;
-      logger.info(fmt::format("Single Fixed Size: {}", m_FixedSize));
+
+      if (m_ConfiguredFixedSize > 0)
+        logger.info(fmt::format("Fixed size {} (configured), measured {} points per revolution",
+          m_ConfiguredFixedSize, mean));
+      else
+        logger.info(fmt::format("Single Fixed Size: {}", m_FixedSize));
       logger.info(fmt::format("Sample Rate: {:.02f}K", m_SampleRate));
       return true;
     }
@@ -1313,7 +1345,9 @@ bool CYdLidar::calcSampleRate(int count, double scan_time)
       m_FixedSize = (m_SampleRate + 0.3) * 1000 / m_ScanFrequency;
 
     logger.info(fmt::format("Scan Frequency: {:.02f}Hz", m_ScanFrequency));
-    if (!isSDMLidar(m_LidarType)) // Print Fixed Size only for non-SDM lidar
+    // Only where it was computed just above: a single-channel lidar measures it later
+    // (checkLidarAbnormal), so this printed the constructor's 720 for it.
+    if (!isSDMLidar(m_LidarType) && !m_SingleChannel)
       logger.info(fmt::format("Fixed Size: {}", m_FixedSize));
     logger.info(fmt::format("Sample Rate: {:.02f}K", m_SampleRate));
   }

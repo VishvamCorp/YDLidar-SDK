@@ -320,6 +320,9 @@ class YDLIDAR_API CYdLidar {
  private:
   ydlidar::core::Log::Logger logger; ///< Logger instance
   int     m_FixedSize;              ///< Fixed LiDAR Points
+  /// Cells of a fixed-resolution scan set by LidarPropFixedSize. 0: m_FixedSize, measured at every turnOn(),
+  /// and points trimmed or padded to it (legacy). > 0: this count always, every point kept.
+  int     m_ConfiguredFixedSize = 0;
   float   m_AngleOffset;            ///< Zero angle offset value
   bool    m_isAngleOffsetCorrected; ///< Has the Angle offset been corrected
   float   frequencyOffset;          ///< Fixed Scan Frequency Offset
