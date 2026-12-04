@@ -1,8 +1,7 @@
 #cmake_policy(SET CMP0078 NEW)
 #cmake_policy(SET CMP0086 OLD)
 
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11")
-add_definitions(-std=c++11) # Use C++11
+# The C++ standard (C++20) comes with the ydlidar_sdk target; forcing -std=c++11 here no longer compiled its headers.
 
 #Include directories
 INCLUDE_DIRECTORIES(

@@ -7,7 +7,7 @@
 
 ## Install CMake
 The installation procedures in Ubuntu 18.04/16.04/14.04 LTS and Windows 7/10 are shown here as examples. For Ubuntu 18.04/16.04/14.04 32-bit LTS and Mac, you can get it in [YDLidar-SDK wiki](https://github.com/YDLIDAR/YDLidar-SDK/wiki).
-YDLidar SDK requires [CMake 2.8.2+](https://cmake.org/) as dependencies. 
+YDLidar SDK requires [CMake 3.28+](https://cmake.org/) and a C++20 compiler with `<format>` (GCC 13 or newer). 
 ### Ubuntu 18.04/16.04/14.04 LTS
 You can install these packages using apt:
 ```shell
@@ -47,7 +47,9 @@ make
 sudo make install
 ```
 Note:
-  If already installed python and swig, `sudo make install` command will also install python API without the following operations.
+  Only the triangle driver is built by default; other drivers, TCP and the sanitizers are CMake options: see
+  [Build options](../../README.md#build-options-this-fork), e.g. `cmake -DYDLIDAR_DRIVER_GS=ON ..`.
+  The python API is built only with `-DBUILD_PYTHON=ON` (python and swig installed); `pip install .` below does that.
 
 ### python API install separtately:
 The Next operation only installs the python API, if the above command has been executed, there is no need to perform the next operation.

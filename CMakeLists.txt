@@ -8,15 +8,6 @@ set(YDLIDAR_SDK_VERSION_MINOR 2)
 set(YDLIDAR_SDK_VERSION_PATCH 19)
 set(YDLIDAR_SDK_VERSION ${YDLIDAR_SDK_VERSION_MAJOR}.${YDLIDAR_SDK_VERSION_MINOR}.${YDLIDAR_SDK_VERSION_PATCH})
 
-##########################################################
-# Detect wordsize:
-IF(CMAKE_SIZEOF_VOID_P EQUAL 8)  # Size in bytes!
-	SET(CMAKE_MRPT_WORD_SIZE 64)
-ELSE()
-	SET(CMAKE_MRPT_WORD_SIZE 32)
-ENDIF()
-##################################################
-
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,194 +16,320 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-##########################################################
-IF (CMAKE_SYSTEM_NAME MATCHES "Linux")
-    MESSAGE(STATUS "Current platform: Linux")
-	#Linux add -fPIC
-	add_compile_options(-fPIC)
-ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Windows")
-    MESSAGE(STATUS "Current platform: Windows")
-	MESSAGE(STATUS "Current compiler: ${CMAKE_CXX_COMPILER_ID}")
-	IF (CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-	#MSVC compiler
-	add_compile_options("/utf-8")
-	add_definitions(-DWIN32_LEAN_AND_MEAN)
-    add_definitions(-DNOMINMAX)
-	ELSEIF (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
-	#MinGW compiler
-	ENDIF (CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-ENDIF (CMAKE_SYSTEM_NAME MATCHES "Linux")
-#or
-#set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# The static library ends up in the shared objects of whoever links it (python module, a ROS node built shared).
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Debug builds: enable sanitizers for critical runtime checks
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_compile_options(-ggdb -fsanitize=leak -fsanitize=address -fsanitize=undefined -fno-omit-frame-pointer)
-    add_link_options(-fsanitize=leak -fsanitize=address -fsanitize=undefined)
-endif()
-
-#####################################################
-# add cmake module path
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(SDK_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 #############################################################################
-# include cmake file
-include(common/ydlidar_base)
+# Options
+#
+# One driver per lidar family; only what is switched on is compiled into libydlidar_sdk. CYdLidar answers a lidar
+# type whose driver is off with an error at initialize() ("driver ... not built").
+option(YDLIDAR_DRIVER_TRIANGLE "Triangle lidars: X2, X4, S2, G4, Tmini, SCL... and the TG/TX serial TOF (YDlidarDriver)" ON)
+option(YDLIDAR_DRIVER_GS "GS lidars (GSLidarDriver)" OFF)
+option(YDLIDAR_DRIVER_ET "Network TOF lidars, T15 (ETLidarDriver)" OFF)
+option(YDLIDAR_DRIVER_SDM "SDM lidars (SDMLidarDriver)" OFF)
+option(YDLIDAR_DRIVER_DTS "DTS lidars (DTSLidarDriver)" OFF)
+option(YDLIDAR_DRIVER_TIA "TIA lidars (TiaLidarDriver)" OFF)
+option(YDLIDAR_TRANSPORT_TCP "TCP transport for the triangle driver (YDLIDAR_TYPE_TCP)" OFF)
+option(YDLIDAR_ALL_DRIVERS "Switch every driver and the TCP transport on (checks that all of them still build)" OFF)
+option(YDLIDAR_FILTERS "Point filters in src/filters (NoiseFilter, StrongLightFilter); the examples need them" OFF)
+set(YDLIDAR_SANITIZE "" CACHE STRING "Sanitizer for the SDK and its tests: address (with undefined and leak), thread, or empty")
+set_property(CACHE YDLIDAR_SANITIZE PROPERTY STRINGS "" address thread)
+
+option(BUILD_SHARED_LIBS "Build shared libraries." OFF)
+# Examples, install rules and the uninstall target only when the SDK is built on its own, not as a subproject of the
+# ROS package (its install/ would otherwise carry 17 example programs, the SDK headers and the CMake package files).
+option(BUILD_EXAMPLES "Build Example." ${PROJECT_IS_TOP_LEVEL})
+option(BUILD_TEST "Build Test." OFF)
+# The python wrapper is neither built nor tested in this fork (no SWIG in our containers); `pip install .` (setup.py)
+# switches it on.
+option(BUILD_PYTHON "Build the python wrapper (SWIG)." OFF)
+option(BUILD_CSHARP "Build CSharp." OFF)
+option(CCACHE "Use ccache if available" ON)
+
+if(YDLIDAR_ALL_DRIVERS)
+    foreach(_opt YDLIDAR_DRIVER_TRIANGLE YDLIDAR_DRIVER_GS YDLIDAR_DRIVER_ET YDLIDAR_DRIVER_SDM YDLIDAR_DRIVER_DTS
+                 YDLIDAR_DRIVER_TIA YDLIDAR_TRANSPORT_TCP YDLIDAR_FILTERS)
+        set(${_opt} ON)
+    endforeach()
+endif()
+
+# Examples only for the SDK built on its own: a ROS build directory configured before this option defaulted to OFF
+# still has BUILD_EXAMPLES=ON in its cache.
+if(NOT PROJECT_IS_TOP_LEVEL)
+    set(BUILD_EXAMPLES OFF)
+endif()
+
+if(BUILD_EXAMPLES)
+    set(YDLIDAR_FILTERS ON)
+endif()
+
+# Socket code: the TCP transport and the drivers that talk over the network.
+if(YDLIDAR_TRANSPORT_TCP OR YDLIDAR_DRIVER_GS OR YDLIDAR_DRIVER_ET OR YDLIDAR_DRIVER_TIA)
+    set(YDLIDAR_NETWORK ON)
+else()
+    set(YDLIDAR_NETWORK OFF)
+endif()
+
+# 0/1 for ydlidar_config.h
+foreach(_name TRIANGLE GS ET SDM DTS TIA)
+    if(YDLIDAR_DRIVER_${_name})
+        set(YDLIDAR_HAS_${_name} 1)
+    else()
+        set(YDLIDAR_HAS_${_name} 0)
+    endif()
+endforeach()
+
+if(YDLIDAR_TRANSPORT_TCP)
+    set(YDLIDAR_HAS_TCP 1)
+else()
+    set(YDLIDAR_HAS_TCP 0)
+endif()
+
+#############################################################################
+# Compiler settings
+if(MSVC)
+    add_compile_options("/utf-8")
+    add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
+
+if(YDLIDAR_SANITIZE STREQUAL "address")
+    add_compile_options(-fsanitize=address,undefined,leak -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined,leak)
+elseif(YDLIDAR_SANITIZE STREQUAL "thread")
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
+elseif(NOT YDLIDAR_SANITIZE STREQUAL "")
+    message(FATAL_ERROR "YDLIDAR_SANITIZE=${YDLIDAR_SANITIZE}: expected address, thread or empty")
+endif()
+
+find_program(CCACHE_PROGRAM ccache)
+
+if(CCACHE AND CCACHE_PROGRAM AND NOT DEFINED ENV{CCACHE_DISABLE})
+    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+endif()
+
+#############################################################################
+# Generated header: version and the drivers built
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/ydlidar_config.h.in" "${CMAKE_CURRENT_BINARY_DIR}/ydlidar_config.h")
+set(GENERATED_HEADERS ${CMAKE_CURRENT_BINARY_DIR}/ydlidar_config.h)
+
+#############################################################################
+# Include directories, as one interface target. The sources include each other by every style the upstream SDK
+# used ("core/base/locker.h", <core/...>, "locker.h" from another directory, "filters/...", "src/CYdLidar.h"),
+# so all directories the old global include_directories() added stay visible.
+set(_sdk_include_dirs
+    .
+    core
+    core/base
+    core/common
+    core/logger
+    core/math
+    core/serial
+    core/network
+    core/json
+    src)
+
+if(WIN32)
+    list(APPEND _sdk_include_dirs core/serial/impl/windows)
+else()
+    list(APPEND _sdk_include_dirs core/serial/impl/unix)
+endif()
+
+add_library(ydlidar_includes INTERFACE)
+
+foreach(_dir ${_sdk_include_dirs})
+    target_include_directories(ydlidar_includes INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/${_dir}>)
+endforeach()
+
+target_include_directories(ydlidar_includes INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
+    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:include/core>
+    $<INSTALL_INTERFACE:include/src>)
+target_compile_features(ydlidar_includes INTERFACE cxx_std_20)
+
+find_package(Threads REQUIRED)
+
+#############################################################################
+# Components: object libraries, all packed into libydlidar_sdk.a
+#
+# Core: what every driver and CYdLidar use (time, locks, logger, protocol helpers, serial port).
+add_library(ydlidar_core OBJECT
+    core/base/timer.cpp
+    core/common/ydlidar_def.cpp
+    core/logger/logger.cpp
+    core/serial/serial.cpp)
+
+if(WIN32)
+    target_sources(ydlidar_core PRIVATE
+        core/serial/impl/windows/win_serial.cpp
+        core/serial/impl/windows/list_ports_win.cpp)
+else()
+    target_sources(ydlidar_core PRIVATE
+        core/serial/impl/unix/unix_serial.cpp
+        core/serial/impl/unix/list_ports_linux.cpp
+        core/serial/impl/unix/lock.c)
+endif()
+
+target_link_libraries(ydlidar_core PUBLIC ydlidar_includes)
+
+set(_sdk_components ydlidar_core)
+set(_sdk_system_libs Threads::Threads)
+
+if(WIN32)
+    list(APPEND _sdk_system_libs Winmm setupapi)
+else()
+    list(APPEND _sdk_system_libs rt)
+endif()
+
+if(YDLIDAR_NETWORK)
+    add_library(ydlidar_network OBJECT
+        core/network/ActiveSocket.cpp
+        core/network/PassiveSocket.cpp
+        core/network/SimpleSocket.cpp)
+    target_link_libraries(ydlidar_network PUBLIC ydlidar_includes)
+    list(APPEND _sdk_components ydlidar_network)
+
+    if(WIN32)
+        list(APPEND _sdk_system_libs ws2_32)
+    endif()
+endif()
+
+if(YDLIDAR_DRIVER_TIA)
+    add_library(ydlidar_json OBJECT core/json/cJSON.c)
+    target_link_libraries(ydlidar_json PUBLIC ydlidar_includes)
+    list(APPEND _sdk_components ydlidar_json)
+endif()
+
+if(YDLIDAR_FILTERS)
+    add_library(ydlidar_filters OBJECT
+        src/filters/NoiseFilter.cpp
+        src/filters/StrongLightFilter.cpp)
+    target_link_libraries(ydlidar_filters PUBLIC ydlidar_includes)
+    list(APPEND _sdk_components ydlidar_filters)
+endif()
+
+# Drivers: ydlidar_add_driver(<name> <sources...>) -> object library ydlidar_driver_<name>
+function(ydlidar_add_driver name)
+    set(_target ydlidar_driver_${name})
+    add_library(${_target} OBJECT ${ARGN})
+    target_link_libraries(${_target} PUBLIC ydlidar_includes)
+    set(_sdk_components ${_sdk_components} ${_target} PARENT_SCOPE)
+endfunction()
+
+if(YDLIDAR_DRIVER_TRIANGLE)
+    ydlidar_add_driver(triangle src/YDlidarDriver.cpp src/TriangleFrameParser.cpp)
+endif()
+
+if(YDLIDAR_DRIVER_GS)
+    ydlidar_add_driver(gs src/GSLidarDriver.cpp)
+endif()
+
+if(YDLIDAR_DRIVER_ET)
+    ydlidar_add_driver(et src/ETLidarDriver.cpp)
+endif()
+
+if(YDLIDAR_DRIVER_SDM)
+    ydlidar_add_driver(sdm src/SDMLidarDriver.cpp)
+endif()
+
+if(YDLIDAR_DRIVER_DTS)
+    ydlidar_add_driver(dts src/DTSLidarDriver.cpp)
+endif()
+
+if(YDLIDAR_DRIVER_TIA)
+    ydlidar_add_driver(tia src/TiaLidarDriver.cpp)
+endif()
+
+#############################################################################
+# The library: CYdLidar (picks the driver by lidar type), the C API and the components switched on.
+add_library(${PROJECT_NAME}
+    src/CYdLidar.cpp
+    src/ydlidar_sdk.cpp
+    ${GENERATED_HEADERS})
+add_library(ydlidar::sdk ALIAS ${PROJECT_NAME})
+
+target_link_libraries(${PROJECT_NAME}
+    PUBLIC
+        ydlidar_includes
+        ${_sdk_system_libs})
+
+foreach(_component ${_sdk_components})
+    target_link_libraries(${PROJECT_NAME} PRIVATE $<BUILD_INTERFACE:${_component}>)
+endforeach()
+
+set(_sdk_built)
+
+foreach(_name TRIANGLE GS ET SDM DTS TIA)
+    if(YDLIDAR_DRIVER_${_name})
+        string(TOLOWER ${_name} _lower)
+        list(APPEND _sdk_built ${_lower})
+    endif()
+endforeach()
+
+list(JOIN _sdk_built ", " _sdk_built)
+message(STATUS "YDLidar SDK drivers: ${_sdk_built}; TCP transport ${YDLIDAR_TRANSPORT_TCP}; filters ${YDLIDAR_FILTERS}")
+
+#############################################################################
+# Examples, tests, wrappers
+if(BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+
+enable_testing()
+
+if(BUILD_TEST)
+    find_package(GTest)
+
+    if(GTEST_FOUND)
+        message(STATUS "build test is ON.....")
+        add_subdirectory(test)
+    endif()
+endif()
+
+if(BUILD_PYTHON)
+    find_package(SWIG REQUIRED)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter Development)
+    # The python/ subproject still reads the legacy FindPythonLibs names.
+    set(PYTHON_INCLUDE_PATH ${Python3_INCLUDE_DIRS})
+    set(PYTHON_LIBRARIES ${Python3_LIBRARIES})
+    set(PYTHON_EXECUTABLE ${Python3_EXECUTABLE})
+    message(STATUS "build python API....")
+    add_subdirectory(python)
+endif()
+
+if(WIN32 AND BUILD_CSHARP)
+    message(STATUS "build csharp API....")
+    add_subdirectory(csharp)
+endif()
+
+#############################################################################
+# Install: only for the SDK built on its own
+if(NOT PROJECT_IS_TOP_LEVEL)
+    return()
+endif()
+
 include(install_package)
 
-#############################################################################
-# Policy CMP0023 allows to mix old and new interfaces of target_link_libraries
-#
-# The upstream SDK also pinned CMP0053/CMP0037/CMP0043 to OLD. All three were dropped:
-# CMake deprecated the OLD behaviour, and none of them is actually needed here —
-# no target is named "test"/"all"/"install" (CMP0037) and no COMPILE_DEFINITIONS_<Config>
-# property is ever set (CMP0043), so both were pure noise. CMP0053 only changes how
-# exotic ${} escapes are parsed, and the SDK has none.
-if(COMMAND cmake_policy)
-	cmake_policy(SET CMP0003 NEW) # We don't want to mix relative and absolute paths in linker lib lists.
-	cmake_policy(SET CMP0005 NEW) # Escape definitions (-D) strings
-endif()
-
-#############################################################################
-# option
-option( BUILD_SHARED_LIBS "Build shared libraries." OFF)
-option( BUILD_EXAMPLES "Build Example." ON)
-option( BUILD_CSHARP "Build CSharp." OFF)
-option( BUILD_TEST "Build Test." OFF)
-
-############################################################################
-# find package
-find_package(SWIG)
-find_package(GTest)
-
-# FindPythonInterp / FindPythonLibs were removed from CMake (policy CMP0148), so the
-# modern FindPython3 module is used instead. The python/ and csharp/ subprojects and
-# the summary script still read the legacy variable names, so those are mapped over.
-find_package(Python3 QUIET COMPONENTS Interpreter Development)
-
-set(PYTHONLIBS_FOUND FALSE)
-
-if(Python3_Development_FOUND)
-	set(PYTHONLIBS_FOUND TRUE)
-	set(PYTHON_INCLUDE_PATH ${Python3_INCLUDE_DIRS})
-	set(PYTHON_LIBRARIES ${Python3_LIBRARIES})
-	set(PYTHON_VERSION_STRING ${Python3_VERSION})
-endif()
-
-if(Python3_Interpreter_FOUND)
-	set(PYTHON_EXECUTABLE ${Python3_EXECUTABLE})
-endif()
-
-############################################################################
-# include headers
-include_directories(.)
-include_directories(core)
-include_directories(src)
-
-########################################################
-## Create configure file for inclusion in library
-configure_file("${CMAKE_CURRENT_SOURCE_DIR}/ydlidar_config.h.in"
-  "${CMAKE_CURRENT_BINARY_DIR}/ydlidar_config.h" )
-set( GENERATED_HEADERS ${CMAKE_CURRENT_BINARY_DIR}/ydlidar_config.h )
-
-# Include binary directory for generated headers (MUST be before add_subdirectory calls)
-include_directories(${CMAKE_CURRENT_BINARY_DIR})
-
-#############################################################################
-# addd subdirectory
-add_subdirectory(core)
-add_subdirectory(src)
-
-##############################
-#build examples
-if(BUILD_EXAMPLES)
-add_subdirectory(examples)
-endif()
-
-#############################################################################
-# PARSE libraries
-include(common/ydlidar_parse)
-include_directories(${SDK_INCS})
-
-
-#############################################################################
-SET(LIBRARY_OUTPUT_PATH ${CMAKE_BINARY_DIR})
-
-#############################################################################################
-#shared library
-if(BUILD_SHARED_LIBS)
-ydlidar_add_library(${PROJECT_NAME} SHARED ${SDK_SOURCES} ${SDK_HEADERS} ${GENERATED_HEADERS})
-else()
-ydlidar_add_library(${PROJECT_NAME} STATIC ${SDK_SOURCES} ${SDK_HEADERS} ${GENERATED_HEADERS})
-endif()
-
-target_link_libraries(${PROJECT_NAME} PRIVATE ${SDK_LIBS})
-target_include_directories(${PROJECT_NAME}
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
-        $<INSTALL_INTERFACE:include>
-)
-
-# Add install command for the library with EXPORT
-install(TARGETS ${PROJECT_NAME}
+install(TARGETS ${PROJECT_NAME} ydlidar_includes
     EXPORT ${PROJECT_NAME}Targets
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib
     RUNTIME DESTINATION bin
     INCLUDES DESTINATION include)
 
-#############################################################################################
-#static library
-#ydlidar_add_library(${PROJECT_NAME}_static STATIC ${SDK_SOURCES} ${SDK_HEADERS} ${GENERATED_HEADERS})
-#SET_TARGET_PROPERTIES(${PROJECT_NAME}_static PROPERTIES OUTPUT_NAME "${PROJECT_NAME}")
-#SET_TARGET_PROPERTIES(${PROJECT_NAME} PROPERTIES CLEAN_DIRECT_OUTPUT 1)
-#SET_TARGET_PROPERTIES(${PROJECT_NAME}_static PROPERTIES CLEAN_DIRECT_OUTPUT 1)
+# Headers of the library, in their source layout under include/.
+file(GLOB_RECURSE SDK_HEADERS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/*.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/core/*.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/*.h)
 
-#target_link_libraries(${PROJECT_NAME}_static ${SDK_LIBS})
-#target_include_directories(${PROJECT_NAME}_static PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-
-
-############################################################################
-# enable test
-enable_testing()
-
-############################################################################
-# build ydlidar sdk python version
-# Undereferenced form: ${VAR} expands to nothing when a find_package fails, which would
-# turn this into the syntax error "if( AND )".
-if(SWIG_FOUND AND PYTHONLIBS_FOUND)
-    message(STATUS "build python API....")
-    include_directories(python)
-    add_subdirectory(python)
-endif()
-
-##############################################
-# build ydlidar sdk c#
-if(WIN32)
-if(BUILD_CSHARP)
-    message(STATUS "build csharp API....")
-    include_directories(csharp)
-    add_subdirectory(csharp)
-endif()
-endif()
-
-###############################################################################
-# test
-if(GTEST_FOUND AND BUILD_TEST)
-    message(STATUS "build test is ON.....")
-    include_directories(test)
-    add_subdirectory(test)
-endif()
-
-###############################################################################
-# append path
-list(APPEND SDK_INCS ${CMAKE_INSTALL_PREFIX}/include/src
-    ${CMAKE_INSTALL_PREFIX}/include)
-
-
-###############################################################################
-# install package
 string(TOUPPER ${PROJECT_NAME} PROJECT_PKG_NAME)
 install_package(
     PKG_NAME ${PROJECT_PKG_NAME}
@@ -221,74 +338,27 @@ install_package(
     INSTALL_HEADERS ${SDK_HEADERS}
     INSTALL_GENERATED_HEADERS ${GENERATED_HEADERS}
     DESTINATION ${CMAKE_INSTALL_PREFIX}/include
-    INCLUDE_DIRS ${SDK_INCS}
-    LINK_LIBS ${SDK_LIBS}
-    )
-#########################################################################################
-# install doc
+    INCLUDE_DIRS ${CMAKE_INSTALL_PREFIX}/include ${CMAKE_INSTALL_PREFIX}/include/core ${CMAKE_INSTALL_PREFIX}/include/src
+    LINK_LIBS pthread rt)
+
 install(DIRECTORY cmake/ DESTINATION ${CMAKE_INSTALL_PREFIX}/share/${PROJECT_PKG_NAME})
 install(FILES LICENSE.txt README.md DESTINATION ${CMAKE_INSTALL_PREFIX}/share/${PROJECT_PKG_NAME}/)
 install(DIRECTORY doc DESTINATION ${CMAKE_INSTALL_PREFIX}/share/${PROJECT_PKG_NAME})
-IF (WIN32)
-ELSE()
-INSTALL(PROGRAMS startup/initenv.sh DESTINATION startup)
-ENDIF()
 
-include_directories(${CMAKE_BINARY_DIR} )
+if(NOT WIN32)
+    install(PROGRAMS startup/initenv.sh DESTINATION startup)
+endif()
 
-##################################################################################
-# make an uninstall target
+# Uninstall target
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/cmake_uninstall.cmake.in)
 
-# Check if uninstall target already exists
 if(NOT TARGET uninstall)
-    # Create new uninstall target
     add_custom_target(uninstall
         COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
         COMMENT "Running YDLIDAR SDK uninstall script")
 else()
-    # Create a unique target for this SDK and make it depend on the existing uninstall target
     add_custom_target(uninstall_ydlidar_sdk
         COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_BINARY_DIR}/cmake_uninstall.cmake"
         COMMENT "Running YDLIDAR SDK uninstall script")
-
-    # Make the existing uninstall target depend on our SDK uninstall target
     add_dependencies(uninstall uninstall_ydlidar_sdk)
 endif()
-
-
-########################################################
-### make package or cpack -C CPackConfig.cmake
-# packaging
-#
-# Important to having packaging at end of cmake file.
-#
-set(CPACK_PACKAGE_NAME ${PROJECT_NAME}-${YDLIDAR_SDK_VERSION})
-set(CPACK_PACKAGE_VERSION ${YDLIDAR_SDK_VERSION})
-set(CPACK_PACKAGE_CONTACT ${package-contact})
-set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF) # TODO: review packaging for linux boards
-set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
-set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
-set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "YDLIDAR SDK.")
-set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Tony Yang")
-set(CPACK_PACKAGE_FILE_NAME "${PROJECT_NAME}-${YDLIDAR_SDK_VERSION}")
-set(CPACK_SOURCE_PACKAGE_FILE_NAME "${PROJECT_NAME}-${YDLIDAR_SDK_VERSION}")
-set(CPACK_SOURCE_GENERATOR "ZIP;TBZ2")
-set(CPACK_PACKAGING_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX}")
-set(CPACK_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX}")
-set(CPACK_SET_DESTDIR true)
-set(CPACK_OUTPUT_FILE_PREFIX  ${CMAKE_CURRENT_BINARY_DIR})
-if ("${CMAKE_SYSTEM}" MATCHES "Linux")
-        set(CPACK_GENERATOR "TBZ2")
-        find_program(DPKG_PROGRAM dpkg)
-        if (EXISTS ${DPKG_PROGRAM})
-                list (APPEND CPACK_GENERATOR "DEB")
-        endif()
-else()
-        set(CPACK_GENERATOR "ZIP")
-endif()
-
-include(CPack)
-
-# Summary
-include(cmake/script_show_final_summary.cmake REQUIRED)

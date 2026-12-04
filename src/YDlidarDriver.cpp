@@ -28,17 +28,22 @@
 #include <algorithm>
 
 #include "core/common/ydlidar_help.h"
-#include "core/network/ActiveSocket.h"
 #include "core/serial/common.h"
 #include "core/serial/serial.h"
 #include "ydlidar_config.h"
+
+#if YDLIDAR_HAS_TCP
+#include "core/network/ActiveSocket.h"
+#endif
 
 using namespace impl;
 
 namespace ydlidar {
 using namespace core::serial;
 using namespace core::common;
+#if YDLIDAR_HAS_TCP
 using namespace core::network;
+#endif
 
 YDlidarDriver::YDlidarDriver(uint8_t type)
     :
@@ -105,7 +110,13 @@ result_t YDlidarDriver::connect(const char *port_path, uint32_t baudrate) {
         ScopedLocker l(_cmd_lock);
         if (!_serial) {
             if (m_DeviceType == YDLIDAR_TYPE_TCP) {
+#if YDLIDAR_HAS_TCP
                 _serial = std::make_unique<CActiveSocket>();
+#else
+                logger.error("TCP transport is not built into this SDK (YDLIDAR_TRANSPORT_TCP)");
+                setDriverError(NotOpenError);
+                return RESULT_FAIL;
+#endif
             } else {
                 _serial = std::make_unique<serial::Serial>(m_port, m_baudrate, serial::Timeout::simpleTimeout(DEFAULT_TIMEOUT / 2));
             }

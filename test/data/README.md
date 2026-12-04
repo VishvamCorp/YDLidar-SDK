@@ -26,6 +26,9 @@ build-sdk/test/ydlidar_replay sdk/test/data/x2_static_60s.ydlr 55 --golden sdk/t
 build-sdk/test/ydlidar_replay sdk/test/data/x2_static_60s.ydlr 55 --fixed-size 290 --golden sdk/test/golden/x2_static_60s_fixed290.golden
 ```
 
+The same tests under a sanitizer, each in its own build directory: add `-DYDLIDAR_SANITIZE=thread` or
+`-DYDLIDAR_SANITIZE=address` (address + undefined + leak) and `-DCMAKE_BUILD_TYPE=RelWithDebInfo`, then `ctest` in it.
+
 Other options of `ydlidar_replay`: `--points <csv>` dumps every point, `--log` the SDK log, `--no-fixed --grids a,b`
 compares LaserScan grids (overwritten points, empty cells, AMCL beams), `--serve <recording>` only plays the
 recording on a pseudo-terminal, for the real ROS node (`-p port:=<printed /dev/pts/N>`).

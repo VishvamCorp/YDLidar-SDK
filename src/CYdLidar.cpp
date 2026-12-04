@@ -32,12 +32,26 @@
 #include "core/common/DriverInterface.h"
 #include "core/common/ydlidar_help.h"
 #include "core/common/ydlidar_protocol.h"
+#include "ydlidar_config.h"
+// Only the drivers built into this SDK (CMake YDLIDAR_DRIVER_*).
+#if YDLIDAR_HAS_TRIANGLE
 #include "YDlidarDriver.h"
+#endif
+#if YDLIDAR_HAS_ET
 #include "ETLidarDriver.h"
+#endif
+#if YDLIDAR_HAS_GS
 #include "GSLidarDriver.h"
+#endif
+#if YDLIDAR_HAS_SDM
 #include "SDMLidarDriver.h"
+#endif
+#if YDLIDAR_HAS_DTS
 #include "DTSLidarDriver.h"
+#endif
+#if YDLIDAR_HAS_TIA
 #include "TiaLidarDriver.h"
+#endif
 
 using namespace std;
 using namespace impl;
@@ -1782,19 +1796,64 @@ bool CYdLidar::checkConnect()
   {
     logger.info("SDK initializing");
 
-    // Create corresponding instance based on lidar type
-    if (isNetTOFLidar(m_LidarType))
-      lidarPtr = std::make_unique<ydlidar::ETLidarDriver>(); // T15
+    // Create corresponding instance based on lidar type; a type whose driver is not built into this SDK is an
+    // error (CMake YDLIDAR_DRIVER_*).
+    const char *missingDriver = nullptr;
+
+    if (isNetTOFLidar(m_LidarType)) // T15
+    {
+#if YDLIDAR_HAS_ET
+      lidarPtr = std::make_unique<ydlidar::ETLidarDriver>();
+#else
+      missingDriver = "ET (YDLIDAR_DRIVER_ET)";
+#endif
+    }
     else if (isGSLidar(m_LidarType)) // GS
+    {
+#if YDLIDAR_HAS_GS
       lidarPtr = std::make_unique<ydlidar::GSLidarDriver>(m_DeviceType);
+#else
+      missingDriver = "GS (YDLIDAR_DRIVER_GS)";
+#endif
+    }
     else if (isSDMLidar(m_LidarType)) // SDM
+    {
+#if YDLIDAR_HAS_SDM
       lidarPtr = std::make_unique<ydlidar::SDMLidarDriver>();
-    else if (isDTSLidar(m_LidarType)) // SDM
+#else
+      missingDriver = "SDM (YDLIDAR_DRIVER_SDM)";
+#endif
+    }
+    else if (isDTSLidar(m_LidarType)) // DTS
+    {
+#if YDLIDAR_HAS_DTS
       lidarPtr = std::make_unique<ydlidar::DTSLidarDriver>();
-    else if (isTIALidar(m_LidarType))
+#else
+      missingDriver = "DTS (YDLIDAR_DRIVER_DTS)";
+#endif
+    }
+    else if (isTIALidar(m_LidarType)) // TIA
+    {
+#if YDLIDAR_HAS_TIA
       lidarPtr = std::make_unique<ydlidar::TiaLidarDriver>();
+#else
+      missingDriver = "TIA (YDLIDAR_DRIVER_TIA)";
+#endif
+    }
     else // Generic lidar
+    {
+#if YDLIDAR_HAS_TRIANGLE
       lidarPtr = std::make_unique<ydlidar::YDlidarDriver>(m_DeviceType);
+#else
+      missingDriver = "triangle (YDLIDAR_DRIVER_TRIANGLE)";
+#endif
+    }
+
+    if (missingDriver)
+    {
+      logger.error("Lidar type {}: driver {} is not built into this SDK", m_LidarType, missingDriver);
+      return false;
+    }
 
     if (!lidarPtr)
     {
