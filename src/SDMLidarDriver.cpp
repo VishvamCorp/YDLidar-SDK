@@ -372,8 +372,8 @@ result_t SDMLidarDriver::waitResp(
             }
             if (cs != recvBuff[dataSize]) //判断校验和是否一致
             {
-                logger.error(fmt::format("CMD CheckSum error calc[0x{:X}] != src[0x{:X}]\n",
-                        cs, recvBuff[dataSize]));
+                logger.error("CMD CheckSum error calc[0x{:X}] != src[0x{:X}]\n",
+                        cs, recvBuff[dataSize]);
                 return RESULT_FAIL;
             }
             return RESULT_OK;
@@ -514,7 +514,7 @@ int SDMLidarDriver::cacheScanData()
             else
             {
                 timeout_count ++;
-                logger.error(fmt::format("Timeout count {}", timeout_count));
+                logger.error("Timeout count {}", timeout_count);
             }
             continue;
         }
@@ -621,8 +621,8 @@ result_t SDMLidarDriver::waitPackage(node_info *node, uint32_t timeout)
             }
             if (cs != recvBuff[dataSize])
             {
-                logger.error(fmt::format("PC CheckSum error calc[0x{:X}] != src[0x{:X}]\n",
-                       cs, recvBuff[dataSize]));
+                logger.error("PC CheckSum error calc[0x{:X}] != src[0x{:X}]\n",
+                       cs, recvBuff[dataSize]);
                 return RESULT_FAIL;
             }
             memcpy(&buff[SDKSDMHEADSIZE], recvBuff.data(), dstSize);
@@ -748,7 +748,7 @@ result_t SDMLidarDriver::startScan(bool force, uint32_t timeout)
     //启动前先设置扫描频率
     if (!IS_OK(setScanFreq(m_ScanFreq, 500)))
     {
-        logger.error(fmt::format("Set scan frequency {:.01f} failed!", m_ScanFreq));
+        logger.error("Set scan frequency {:.01f} failed!", m_ScanFreq);
         return RESULT_FAIL;
     }
 
@@ -812,7 +812,7 @@ result_t SDMLidarDriver::createThread()
         return RESULT_FAIL;
     }
 
-    logger.info(fmt::format("Create SDM thread 0x{:X}", _thread.getHandle()));
+    logger.info("Create SDM thread 0x{:X}", _thread.getHandle());
 
     return RESULT_OK;
 }

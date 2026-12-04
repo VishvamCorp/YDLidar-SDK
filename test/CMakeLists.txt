@@ -7,7 +7,7 @@ set(PROJECT_TEST_NAME "lidar_test")
 include_directories(${GTEST_INCLUDE_DIRS} ${COMMON_INCLUDES})
 
 add_executable(${PROJECT_TEST_NAME} lidar_test.cpp lidar_test.h)
-target_link_libraries(${PROJECT_TEST_NAME} ydlidar_sdk fmt::fmt ${GTEST_BOTH_LIBRARIES} Threads::Threads)
+target_link_libraries(${PROJECT_TEST_NAME} ydlidar_sdk ${GTEST_BOTH_LIBRARIES} Threads::Threads)
 
 add_test(${PROJECT_TEST_NAME} ${PROJECT_TEST_NAME})
 
@@ -19,7 +19,7 @@ add_library(ydlidar_replay_lib STATIC
     replay/Replay.cpp)
 target_include_directories(ydlidar_replay_lib PUBLIC replay)
 target_compile_features(ydlidar_replay_lib PUBLIC cxx_std_20)
-target_link_libraries(ydlidar_replay_lib PUBLIC ydlidar_sdk fmt::fmt Threads::Threads)
+target_link_libraries(ydlidar_replay_lib PUBLIC ydlidar_sdk Threads::Threads)
 
 add_executable(ydlidar_replay replay/replay_main.cpp)
 target_link_libraries(ydlidar_replay PRIVATE ydlidar_replay_lib)

@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.28)
 PROJECT(ydlidar_test)
 
 # Set C++ standard
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Set C standard
@@ -26,7 +26,7 @@ foreach(child ${APP_LIST})
   string(REPLACE "${curdir}/" "" app_main ${child})
   string(REPLACE ".cpp" "" APP_NAME ${app_main})
   ADD_EXECUTABLE(${APP_NAME} ${app_main})
-  TARGET_LINK_LIBRARIES(${APP_NAME} ydlidar_sdk fmt::fmt)
+  TARGET_LINK_LIBRARIES(${APP_NAME} ydlidar_sdk)
 
   INSTALL(TARGETS ${APP_NAME}
     RUNTIME DESTINATION bin

@@ -450,12 +450,12 @@ bool CYdLidar::initialize()
 
   if (!checkStatus())
   {
-    logger.error(fmt::format("Error initializing YDLIDAR check status under [{}] and [{}].",
-            m_SerialPort.c_str(), m_SerialBaudrate));
+    logger.error("Error initializing YDLIDAR check status under [{}] and [{}].",
+            m_SerialPort.c_str(), m_SerialBaudrate);
     return false;
   }
 
-  logger.info(fmt::format("Lidar init success, Elapsed time [{}]ms", getms() - t));
+  logger.info("Lidar init success, Elapsed time [{}]ms", getms() - t);
   return true;
 }
 
@@ -469,7 +469,7 @@ void CYdLidar::GetLidarVersion(LidarVersion &lv)
   std::string sn;
   for (int i = 0; i < SDK_SNLEN; i++)
     sn += char(lv.sn[i] + 48);
-  logger.info(fmt::format("Lidar version\n"
+  logger.info("Lidar version\n"
         "\tFirmware version: {}.{}.{}\n"
         "\tHardware version: {}\n"
         "\tSerial: {}",
@@ -477,7 +477,7 @@ void CYdLidar::GetLidarVersion(LidarVersion &lv)
         lv.soft_minor,
         lv.soft_patch,
         lv.hardware,
-        sn));
+        sn);
 }
 
 /*-------------------------------------------------------------
@@ -497,22 +497,22 @@ bool CYdLidar::turnOn()
     if (!IS_OK(ret))
     {
       lidarPtr->stop();
-      logger.error(fmt::format("Failed to start scan mode {}", ret));
+      logger.error("Failed to start scan mode {}", ret);
       return false;
     }
   }
-  logger.info(fmt::format("Successed to start scan mode, Elapsed time {} ms", getms() - t));
+  logger.info("Successed to start scan mode, Elapsed time {} ms", getms() - t);
 
   t = getms();
   // Calculate sample rate
   if (!checkLidarAbnormal())
   {
     lidarPtr->stop();
-    logger.error(fmt::format("Failed to turn on the Lidar, because the lidar is [{}].",
-            DriverInterface::DescribeDriverError(lidarPtr->getDriverError())));
+    logger.error("Failed to turn on the Lidar, because the lidar is [{}].",
+            DriverInterface::DescribeDriverError(lidarPtr->getDriverError()));
     return false;
   }
-  logger.info(fmt::format("Successed to check the lidar, Elapsed time {} ms", getms() - t));
+  logger.info("Successed to check the lidar, Elapsed time {} ms", getms() - t);
 
   m_field_of_view = 360.f;
   // Network TOF lidar needs to set field of view
@@ -840,9 +840,9 @@ bool CYdLidar::doProcessSimple(LaserScan &outscan)
   }
   else
   {
-    logger.error(fmt::format("{} {}",
+    logger.error("{} {}",
       op_result,
-      DriverInterface::DescribeDriverError(lidarPtr->getDriverError())));
+      DriverInterface::DescribeDriverError(lidarPtr->getDriverError()));
 
     m_AllNode = 0;
     m_FristNodeTime = tim_scan_start;
@@ -1209,11 +1209,11 @@ bool CYdLidar::checkLidarAbnormal()
       m_FixedSize = (static_cast<int>((mean + 5) / 10)) * 10;
 
       if (m_ConfiguredFixedSize > 0)
-        logger.info(fmt::format("Fixed size {} (configured), measured {} points per revolution",
-          m_ConfiguredFixedSize, mean));
+        logger.info("Fixed size {} (configured), measured {} points per revolution",
+          m_ConfiguredFixedSize, mean);
       else
-        logger.info(fmt::format("Single Fixed Size: {}", m_FixedSize));
-      logger.info(fmt::format("Sample Rate: {:.02f}K", m_SampleRate));
+        logger.info("Single Fixed Size: {}", m_FixedSize);
+      logger.info("Sample Rate: {:.02f}K", m_SampleRate);
       return true;
     }
 
@@ -1344,12 +1344,12 @@ bool CYdLidar::calcSampleRate(int count, double scan_time)
       // Increase point count by increasing sample rate value to avoid insufficient calculated points
       m_FixedSize = (m_SampleRate + 0.3) * 1000 / m_ScanFrequency;
 
-    logger.info(fmt::format("Scan Frequency: {:.02f}Hz", m_ScanFrequency));
+    logger.info("Scan Frequency: {:.02f}Hz", m_ScanFrequency);
     // Only where it was computed just above: a single-channel lidar measures it later
     // (checkLidarAbnormal), so this printed the constructor's 720 for it.
     if (!isSDMLidar(m_LidarType) && !m_SingleChannel)
-      logger.info(fmt::format("Fixed Size: {}", m_FixedSize));
-    logger.info(fmt::format("Sample Rate: {:.02f}K", m_SampleRate));
+      logger.info("Fixed Size: {}", m_FixedSize);
+    logger.info("Sample Rate: {:.02f}K", m_SampleRate);
   }
 
   return ret;
@@ -1373,13 +1373,13 @@ bool CYdLidar::getDeviceHealth()
 
   if (IS_OK(ret))
   {
-    logger.info(fmt::format("Lidar running correctly! The health status {}",
-      healthinfo.status == 0 ? "good" : "bad"));
+    logger.info("Lidar running correctly! The health status {}",
+      healthinfo.status == 0 ? "good" : "bad");
 
     if (healthinfo.status == 2)
     {
-      logger.error(fmt::format("Error, Lidar internal error[0x{:X}] detected. "
-            "Please reboot the device to retry.", static_cast<uint32_t>(healthinfo.error_code)));
+      logger.error("Error, Lidar internal error[0x{:X}] detected. "
+            "Please reboot the device to retry.", static_cast<uint32_t>(healthinfo.error_code));
       return false;
     }
     else
@@ -1389,7 +1389,7 @@ bool CYdLidar::getDeviceHealth()
   }
   else
   {
-    logger.error(fmt::format("Error, cannot retrieve Lidar health code {}", ret));
+    logger.error("Error, cannot retrieve Lidar health code {}", ret);
     return false;
   }
 }
@@ -1415,8 +1415,8 @@ bool CYdLidar::getDeviceInfo()
 
   if (!isSupportLidar(di.model))
   {
-    logger.error(fmt::format("Current SDK does not support current lidar model [{}]",
-      lidarModelToString(di.model).c_str()));
+    logger.error("Current SDK does not support current lidar model [{}]",
+      lidarModelToString(di.model).c_str());
     return false;
   }
 
@@ -1445,7 +1445,7 @@ bool CYdLidar::getDeviceInfo()
 
   frequencyOffset = 0.4;
   lidar_model = di.model;
-  logger.info(fmt::format("Current Lidar Model Code {}", lidar_model));
+  logger.info("Current Lidar Model Code {}", lidar_model);
   // bool intensity = hasIntensity(di.model);
     // intensity = m_Intensity;
       // lidarPtr->setIntensities(intensity);
@@ -1560,7 +1560,7 @@ void CYdLidar::handleSingleChannelDevice()
   lidar_model = di.model;
   // defalutSampleRate = getDefaultSampleRate(devinfo.model);
 
-  logger.info(fmt::format("Single channel current sampling rate: {:.02f}K", m_SampleRate));
+  logger.info("Single channel current sampling rate: {:.02f}K", m_SampleRate);
   return;
 }
 
@@ -1576,7 +1576,7 @@ void CYdLidar::checkSampleRate()
   result_t ret = lidarPtr->getSamplingRate(_rate);
   if (IS_OK(ret))
   {
-    logger.info(fmt::format("Origin sample rate code: {}", _rate.rate));
+    logger.info("Origin sample rate code: {}", _rate.rate);
     if (!isTOFLidarByModel(lidar_model))
     {
       // Non-TG series lidar converts sample rate code to sample rate value
@@ -1602,7 +1602,7 @@ void CYdLidar::checkSampleRate()
     m_SampleRate = sr;
     defalutSampleRate.clear();
     defalutSampleRate.push_back(m_SampleRate);
-    logger.info(fmt::format("Current sample rate: {:.02f}K", m_SampleRate));
+    logger.info("Current sample rate: {:.02f}K", m_SampleRate);
   }
 }
 
@@ -1624,7 +1624,7 @@ bool CYdLidar::checkScanFrequency()
       if (isTOFLidar(m_LidarType)) //TG雷达转速虚高0.4需要减去还原真实转速
         frequency -= 0.4;
       hz = m_ScanFrequency - frequency;
-      logger.info(fmt::format("Current scan frequency: {:.02f}Hz", frequency));
+      logger.info("Current scan frequency: {:.02f}Hz", frequency);
       if (hz > 0)
       {
         // Large speed adjustment
@@ -1663,7 +1663,7 @@ bool CYdLidar::checkScanFrequency()
   else
   {
     // m_ScanFrequency += frequencyOffset;
-    logger.error(fmt::format("Current scan frequency[{}] is out of range.", m_ScanFrequency));
+    logger.error("Current scan frequency[{}] is out of range.", m_ScanFrequency);
   }
 
   ans = lidarPtr->getScanFrequency(_scan_frequency);
@@ -1684,7 +1684,7 @@ bool CYdLidar::checkScanFrequency()
 
   // m_ScanFrequency -= frequencyOffset;
   m_FixedSize = m_SampleRate * 1000 / (m_ScanFrequency - 0.1);
-  logger.info(fmt::format("Current scan frequency: {:.02f}Hz", m_ScanFrequency));
+  logger.info("Current scan frequency: {:.02f}Hz", m_ScanFrequency);
 
   return true;
 }
@@ -1751,8 +1751,8 @@ bool CYdLidar::checkCalibrationAngle(const std::string &serialNumber)
       m_isAngleOffsetCorrected = (angle.angle != 180 * zero_offset_angle_scale);
       m_AngleOffset = angle.angle / zero_offset_angle_scale;
       ret = true;
-      logger.info(fmt::format("Successfully obtained the {} offset angle[{}] from the lidar[{}]",
-        m_isAngleOffsetCorrected ? "corrected" : "uncorrrected", m_AngleOffset, serialNumber));
+      logger.info("Successfully obtained the {} offset angle[{}] from the lidar[{}]",
+        m_isAngleOffsetCorrected ? "corrected" : "uncorrrected", m_AngleOffset, serialNumber);
 
       return ret;
     }
@@ -1760,8 +1760,8 @@ bool CYdLidar::checkCalibrationAngle(const std::string &serialNumber)
     retry++;
   }
 
-  logger.info(fmt::format("Current {} AngleOffset : {}°",
-    m_isAngleOffsetCorrected ? "corrected" : "uncorrrected", m_AngleOffset));
+  logger.info("Current {} AngleOffset : {}°",
+    m_isAngleOffsetCorrected ? "corrected" : "uncorrrected", m_AngleOffset);
 
   return ret;
 }
@@ -1803,7 +1803,7 @@ bool CYdLidar::checkConnect()
     }
 
     logger.info("SDK has been initialized");
-    logger.info(fmt::format("SDK Version: {}", lidarPtr->getSDKVersion().c_str()));
+    logger.info("SDK Version: {}", lidarPtr->getSDKVersion().c_str());
   }
 
   if (lidarPtr->isconnected())
@@ -1847,24 +1847,24 @@ bool CYdLidar::checkConnect()
   {
     if (isNetTOFLidar(m_LidarType))
     {
-      logger.error(fmt::format("Can`t bind to the specified IP Address[{}]",
-        m_SerialPort.c_str()));
+      logger.error("Can`t bind to the specified IP Address[{}]",
+        m_SerialPort.c_str());
     }
     else
     {
-      logger.error(fmt::format("Can`t bind to the specified [{}:{}] and [{}:{}]",
+      logger.error("Can`t bind to the specified [{}:{}] and [{}:{}]",
         m_DeviceType != YDLIDAR_TYPE_SERIAL ? "IP Address" : "serial port",
         m_SerialPort.c_str(),
         m_DeviceType != YDLIDAR_TYPE_SERIAL ? "network port" : "baudrate",
-        m_SerialBaudrate));
+        m_SerialBaudrate);
     }
 
     return false;
   }
 
-  logger.info(fmt::format("Connect elapsed time {} ms", getms() - t));
-  logger.info(fmt::format("Lidar successfully connected [{}] at baudrate[{}]",
-    m_SerialPort.c_str(), m_SerialBaudrate));
+  logger.info("Connect elapsed time {} ms", getms() - t);
+  logger.info("Lidar successfully connected [{}] at baudrate[{}]",
+    m_SerialPort.c_str(), m_SerialBaudrate);
   return true;
 }
 
@@ -1876,7 +1876,7 @@ bool CYdLidar::checkStatus()
   uint32_t t = getms();
   getDeviceHealth();
   getDeviceInfo();
-  logger.info(fmt::format("Check status, Elapsed time {} ms", getms() - t));
+  logger.info("Check status, Elapsed time {} ms", getms() - t);
 
   return true;
 }

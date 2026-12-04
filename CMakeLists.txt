@@ -25,15 +25,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-include(FetchContent)
-
-FetchContent_Declare(
-  fmt
-  GIT_REPOSITORY https://github.com/fmtlib/fmt
-  GIT_TAG        12.0.0)
-
-FetchContent_MakeAvailable(fmt)
-
 ##########################################################
 IF (CMAKE_SYSTEM_NAME MATCHES "Linux")
     MESSAGE(STATUS "Current platform: Linux")
@@ -156,7 +147,7 @@ else()
 ydlidar_add_library(${PROJECT_NAME} STATIC ${SDK_SOURCES} ${SDK_HEADERS} ${GENERATED_HEADERS})
 endif()
 
-target_link_libraries(${PROJECT_NAME} PRIVATE ${SDK_LIBS} fmt::fmt)
+target_link_libraries(${PROJECT_NAME} PRIVATE ${SDK_LIBS})
 target_include_directories(${PROJECT_NAME}
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
@@ -170,21 +161,6 @@ install(TARGETS ${PROJECT_NAME}
     ARCHIVE DESTINATION lib
     RUNTIME DESTINATION bin
     INCLUDES DESTINATION include)
-
-if(TARGET fmt)
-    # fmt is a FetchContent dependency linked PRIVATE into the SDK, so its headers are
-    # not part of our public API and were never installed. Clearing PUBLIC_HEADER makes
-    # that explicit and silences the "no PUBLIC_HEADER DESTINATION" warning — declaring
-    # a destination instead would make install() chase paths relative to fmt's own
-    # source tree and fail.
-    set_target_properties(fmt PROPERTIES PUBLIC_HEADER "")
-
-    install(TARGETS fmt
-        EXPORT ${PROJECT_NAME}Targets
-        LIBRARY DESTINATION lib
-        ARCHIVE DESTINATION lib
-        RUNTIME DESTINATION bin)
-endif()
 
 #############################################################################################
 #static library

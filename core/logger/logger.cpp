@@ -87,12 +87,11 @@ Logger::~Logger() {
 }
 
 void Logger::msg(enum Facility facility, const std::string &msg) {
-    if (facility > _maxFacility) {
+    if (!enabled(facility)) {
         return;
     }
 
-    const auto now         = std::chrono::system_clock::now();
-    const auto currentTime = std::chrono::system_clock::to_time_t(now);
+    const auto now = std::chrono::system_clock::now();
 
     pushMessage(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()), facility, _ident, msg);
 }

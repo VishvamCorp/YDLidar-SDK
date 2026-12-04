@@ -8,11 +8,12 @@
  */
 #pragma once
 
-#include <fmt/format.h>
-
+#include <atomic>
 #include <chrono>
+#include <format>
 #include <mutex>
 #include <string>
+#include <utility>
 
 /** @brief ydlidar */
 namespace ydlidar {
@@ -40,8 +41,8 @@ namespace core {
 
         class Logger {
           private:
-            const std::string _ident;       /*!< Identifier for the log messages */
-            enum Facility     _maxFacility; /*!< Maximum facility level to log */
+            const std::string          _ident;       /*!< Identifier for the log messages */
+            std::atomic<enum Facility> _maxFacility; /*!< Maximum facility level to log */
 
           protected:
           public:
@@ -67,6 +68,74 @@ namespace core {
             void notice(const std::string &msg);
             void info(const std::string &msg);
             void debug(const std::string &msg);
+
+            /**
+             * @brief Whether a message of the facility is logged at the current level
+             *
+             * @param[in] facility Facility level
+             */
+            bool enabled(enum Facility facility) const {
+                return facility <= _maxFacility.load(std::memory_order_relaxed);
+            }
+
+            /**
+             * @brief Format and log a message; the formatting is skipped when the level is filtered out
+             *
+             * The format string is checked at compile time (std::format_string). A message without arguments goes to
+             * the std::string overloads and is never parsed as a format string.
+             *
+             * @param[in] facility Facility level
+             * @param[in] format   Format string
+             * @param[in] args     Arguments
+             */
+            template <class... Args>
+            void log(enum Facility facility, std::format_string<Args...> format, Args &&...args) {
+                if (!enabled(facility)) {
+                    return;
+                }
+
+                msg(facility, std::format(format, std::forward<Args>(args)...));
+            }
+
+            template <class... Args>
+            void emerg(std::format_string<Args...> format, Args &&...args) {
+                log(EMERG, format, std::forward<Args>(args)...);
+            }
+
+            template <class... Args>
+            void alert(std::format_string<Args...> format, Args &&...args) {
+                log(ALERT, format, std::forward<Args>(args)...);
+            }
+
+            template <class... Args>
+            void critical(std::format_string<Args...> format, Args &&...args) {
+                log(CRIT, format, std::forward<Args>(args)...);
+            }
+
+            template <class... Args>
+            void error(std::format_string<Args...> format, Args &&...args) {
+                log(ERR, format, std::forward<Args>(args)...);
+            }
+
+            template <class... Args>
+            void warning(std::format_string<Args...> format, Args &&...args) {
+                log(WARNING, format, std::forward<Args>(args)...);
+            }
+
+            template <class... Args>
+            void notice(std::format_string<Args...> format, Args &&...args) {
+                log(NOTICE, format, std::forward<Args>(args)...);
+            }
+
+            template <class... Args>
+            void info(std::format_string<Args...> format, Args &&...args) {
+                log(INFO, format, std::forward<Args>(args)...);
+            }
+
+            template <class... Args>
+            void debug(std::format_string<Args...> format, Args &&...args) {
+                log(DEBUG, format, std::forward<Args>(args)...);
+            }
 
             /**
              * @brief Set maximum facility level to log

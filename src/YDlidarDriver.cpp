@@ -57,7 +57,6 @@ YDlidarDriver::YDlidarDriver(uint8_t type)
     m_baudrate            = 230400;
     m_SupportMotorDtrCtrl = true;
     m_HeartBeat           = false;
-    scan_node_count       = 0;
     sample_rate           = 5000;
     m_PointTime           = 1e9 / 5000;
     trans_delay           = 0;
@@ -74,7 +73,7 @@ YDlidarDriver::YDlidarDriver(uint8_t type)
     async_size        = 0;
     headerBuffer      = reinterpret_cast<uint8_t *>(&header_);
     healthBuffer      = reinterpret_cast<uint8_t *>(&health_);
-    scan_node_buf     = new node_info[MAX_SCAN_NODES];
+    _scanNodes.reserve(MAX_SCAN_NODES);
 
     get_device_health_success       = false;
     m_HasDeviceInfo                 = EPT_None;
@@ -95,14 +94,6 @@ YDlidarDriver::~YDlidarDriver() {
             }
         }
         m_isConnected = false;
-    }
-
-    {
-        ScopedLocker l(_lock);
-        if (scan_node_buf) {
-            delete[] scan_node_buf;
-            scan_node_buf = NULL;
-        }
     }
 }
 
@@ -493,10 +484,10 @@ void YDlidarDriver::CheckLaserStatus() {
 int YDlidarDriver::cacheScanData(std::stop_token stop) {
     node_info local_buf[TRI_PACKMAXNODES];
     size_t    count = TRI_PACKMAXNODES;
-    node_info local_scan[MAX_SCAN_NODES];
-    size_t    scan_count = 0;
-    result_t  ans        = RESULT_FAIL;
-    memset(local_scan, 0, sizeof(local_scan));
+    // One revolution being collected; on the heap (120 KB), zeroed like the old stack array.
+    std::vector<node_info> local_scan(MAX_SCAN_NODES);
+    size_t                 scan_count = 0;
+    result_t               ans        = RESULT_FAIL;
 
     int timeout_count       = 0;
     retryCount              = 0;
@@ -536,7 +527,7 @@ int YDlidarDriver::cacheScanData(std::stop_token stop) {
                     setDriverError(TimeoutError);
                 }
 
-                logger.warning(fmt::format("Timeout count: {}", timeout_count));
+                logger.warning("Timeout count: {}", timeout_count);
             }
         } else {
             timeout_count      = 0;
@@ -557,8 +548,7 @@ int YDlidarDriver::cacheScanData(std::stop_token stop) {
                     local_scan[0].delayTime = local_buf[pos].delayTime;
                     // TODO: Use the sampling time of the first point of the next circle as the sampling time of the current circle data
 
-                    memcpy(scan_node_buf, local_scan, scan_count * sizeof(node_info));
-                    scan_node_count = scan_count;
+                    _scanNodes.assign(local_scan.begin(), local_scan.begin() + scan_count);
                     _dataEvent.set();
                 }
 
@@ -567,7 +557,7 @@ int YDlidarDriver::cacheScanData(std::stop_token stop) {
 
             local_scan[scan_count++] = local_buf[pos];
 
-            if (scan_count == _countof(local_scan)) {
+            if (scan_count == local_scan.size()) {
                 scan_count -= 1;
             }
         }
@@ -652,12 +642,12 @@ result_t YDlidarDriver::readFrame(uint32_t timeout) {
         }
 
         if (result.oversizedCount > 0) {
-            logger.warning(fmt::format("Current pack point count {} too big", result.oversizedCount));
+            logger.warning("Current pack point count {} too big", result.oversizedCount);
         }
 
         if (result.stampChecksumErrors > 0) {
-            logger.error(fmt::format("Checksum error c[0x{:02X}] != r[0x{:02X}]", result.stampChecksumComputed,
-                                     result.stampChecksumReceived));
+            logger.error("Checksum error c[0x{:02X}] != r[0x{:02X}]", result.stampChecksumComputed,
+                         result.stampChecksumReceived);
         }
 
         if (!result.frameReady) {
@@ -667,7 +657,7 @@ result_t YDlidarDriver::readFrame(uint32_t timeout) {
         const TriangleFrame &frame = _frameParser.frame();
 
         if (!frame.checksumOk) {
-            logger.error(fmt::format("Check Sum 0x{:04X} != 0x{:04X}", frame.checksumComputed, frame.checksumReceived));
+            logger.error("Check Sum 0x{:04X} != 0x{:04X}", frame.checksumComputed, frame.checksumReceived);
         }
 
         m_InvalidNodeCount += frame.rangedNodes;
@@ -756,10 +746,10 @@ result_t YDlidarDriver::grabScanData(node_info *nodes, size_t &count, uint32_t t
 
         case Event::EVENT_OK: {
             ScopedLocker l(_lock);
-            size_t       size_to_copy = min(count, scan_node_count);
-            memcpy(nodes, scan_node_buf, size_to_copy * sizeof(node_info));
-            count           = size_to_copy;
-            scan_node_count = 0;
+            const size_t size_to_copy = std::min(count, _scanNodes.size());
+            std::copy_n(_scanNodes.begin(), size_to_copy, nodes);
+            count = size_to_copy;
+            _scanNodes.clear();
             return RESULT_OK;
         }
 
@@ -1844,7 +1834,7 @@ result_t YDlidarDriver::getIntensityFlag() {
             setIntensities(true);
             m_intensityBit = 8;
         }
-        logger.info(fmt::format("Auto set intensity {}", m_intensities));
+        logger.info("Auto set intensity {}", m_intensities);
     }
 
     logger.info("End to getting intensity flag");

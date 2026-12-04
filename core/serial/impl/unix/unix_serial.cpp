@@ -950,100 +950,91 @@ int Serial::SerialImpl::waitfordata(
   uint32_t timeout,
   size_t *returned_size)
 {
-  if (!isOpen())
-    return -2;
+  // The port is always opened non-blocking (async_); the old synchronous branch polled available() with usleep(10)
+  // and was never reached.
+  size_t length = 0;
 
-  if (async_) //Asynchronous
-  {
-    size_t length = 0;
-    if (returned_size == NULL) {
-      returned_size = (size_t *)&length;
-    }
-    *returned_size = 0;
-    if (isOpen()) {
-      if (ioctl(fd_, FIONREAD, returned_size) == -1) {
-        return -2;
-      }
-      if (*returned_size >= data_count) {
-        return 0;
-      }
-    }
+  if (returned_size == NULL) {
+    returned_size = &length;
+  }
 
-    fd_set readfds;
-    /* Initialize the input set */
-    FD_ZERO(&readfds);
-    FD_SET(fd_, &readfds);
+  *returned_size = 0;
 
-    MillisecondTimer total_timeout(timeout);
-
-    while (isOpen()) {
-      int64_t timeout_remaining_ms = total_timeout.remaining();
-
-      if ((timeout_remaining_ms <= 0)) {
-        // Timed out
-        return -1;
-      }
-
-      /* Initialize the timeout structure */
-      timespec timeout_val(timespec_from_ms(timeout_remaining_ms));
-
-      /* Do the select */
-      int n = pselect(fd_ + 1, &readfds, NULL, NULL, &timeout_val, NULL);
-
-      if (n < 0) {
-        if (errno == EINTR) {
-          return -1;
-        }
-
-        // Otherwise there was some error
-        return -2;
-      } else if (n == 0) {
-        // time out
-        return -1;
-      } else {
-        // data avaliable
-        if (FD_ISSET(fd_, &readfds)) {
-          if (ioctl(fd_, FIONREAD, returned_size) < 0) {
-            return -2;
-          }
-
-          if (*returned_size >= data_count) {
-            return 0;
-          } else {
-            int remain_timeout = timeout_val.tv_sec * 1000000 + timeout_val.tv_nsec / 1000;
-            int expect_remain_time = (data_count - *returned_size) * 1000000 * 8 /
-                                    baudrate_;
-
-            if (remain_timeout > expect_remain_time) {
-              usleep(expect_remain_time);
-            }
-          }
-        } else {
-          usleep(30);
-        }
-      }
-    }
-
+  if (!isOpen()) {
     return -2;
   }
-  else
-  {
-    MillisecondTimer t(timeout);
-    while (available() < data_count)
-    {
-      int64_t dt = t.remaining();
-      if ((dt <= 0))
-      {
-        // Timed out
-        ydlidar::core::common::warn("Wait for data [%u]ms timeout", timeout);
-        return -1;
-      }
-      usleep(10); //Wait
-    }
-    if (returned_size)
-      *returned_size = available();
+
+  // FIONREAD stores an int: read it into one, not into the size_t behind returned_size.
+  int queued = 0;
+
+  if (ioctl(fd_, FIONREAD, &queued) == -1) {
+    return -2;
+  }
+
+  *returned_size = static_cast<size_t>(queued);
+
+  if (*returned_size >= data_count) {
     return 0;
   }
+
+  fd_set readfds;
+  /* Initialize the input set */
+  FD_ZERO(&readfds);
+  FD_SET(fd_, &readfds);
+
+  MillisecondTimer total_timeout(timeout);
+
+  while (isOpen()) {
+    int64_t timeout_remaining_ms = total_timeout.remaining();
+
+    if ((timeout_remaining_ms <= 0)) {
+      // Timed out
+      return -1;
+    }
+
+    /* Initialize the timeout structure */
+    timespec timeout_val(timespec_from_ms(timeout_remaining_ms));
+
+    /* Do the select */
+    int n = pselect(fd_ + 1, &readfds, NULL, NULL, &timeout_val, NULL);
+
+    if (n < 0) {
+      if (errno == EINTR) {
+        return -1;
+      }
+
+      // Otherwise there was some error
+      return -2;
+    } else if (n == 0) {
+      // time out
+      return -1;
+    } else {
+      // data avaliable
+      if (FD_ISSET(fd_, &readfds)) {
+        if (ioctl(fd_, FIONREAD, &queued) < 0) {
+          return -2;
+        }
+
+        *returned_size = static_cast<size_t>(queued);
+
+        if (*returned_size >= data_count) {
+          return 0;
+        } else {
+          int remain_timeout = timeout_val.tv_sec * 1000000 + timeout_val.tv_nsec / 1000;
+          int expect_remain_time = (data_count - *returned_size) * 1000000 * 8 /
+                                  baudrate_;
+
+          if (remain_timeout > expect_remain_time) {
+            usleep(expect_remain_time);
+          }
+        }
+      } else {
+        usleep(30);
+      }
+    }
+  }
+
+  return -2;
 }
 
 void Serial::SerialImpl::waitByteTimes(size_t count) {

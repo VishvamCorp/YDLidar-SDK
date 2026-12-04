@@ -44,6 +44,7 @@
 #include <map>
 #include <stop_token>
 #include <thread>
+#include <vector>
 #include <core/common/ChannelDevice.h>
 #include <core/base/locker.h>
 #include <core/base/thread.h>
@@ -574,6 +575,8 @@ class YDlidarDriver : public DriverInterface {
   std::size_t _frameNode = 0;
   /// Bytes read from the port for _frameParser.
   std::array<uint8_t, TriangleFrameParser::MAX_FRAME_SIZE> _frameReadBuffer{};
+  /// Last complete revolution for grabScanData(), under _lock (DriverInterface::scan_node_buf stays unused here).
+  std::vector<node_info> _scanNodes;
 
   bool has_device_header;
   uint8_t last_device_byte;

@@ -258,13 +258,13 @@ int main(int argc, char *argv[]) {
 
     bool ret = laser.initialize();
     if (!ret) {
-        logger.critical(fmt::format("Fail to initialize {}", laser.DescribeError()));
+        logger.critical("Fail to initialize {}", laser.DescribeError());
         return -1;
     }
 
     ret = laser.turnOn();
     if (!ret) {
-        logger.critical(fmt::format("Fail to start {}", laser.DescribeError()));
+        logger.critical("Fail to start {}", laser.DescribeError());
         return -1;
     }
 
@@ -299,7 +299,7 @@ int main(int argc, char *argv[]) {
     auto      cnt = 10;
     while (ydlidar::os_isOk() && cnt--) {
         if (laser.doProcessSimple(scan)) {
-            logger.debug(fmt::format("Scan received [{}] points scanFreq [{:.02f}]", scan.points.size(), scan.scanFreq));
+            logger.debug("Scan received [{}] points scanFreq [{:.02f}]", scan.points.size(), scan.scanFreq);
             // for (size_t i = 0; i < scan.points.size(); ++i)
             // {
             //   const LaserPoint &p = scan.points.at(i);
@@ -307,10 +307,10 @@ int main(int argc, char *argv[]) {
             // }
             // fflush(stdout);
         } else {
-            logger.error(fmt::format("Failed to get Lidar Data: {}", laser.DescribeError()));
+            logger.error("Failed to get Lidar Data: {}", laser.DescribeError());
         }
         if (!c++) {
-            logger.info(fmt::format("Consuming {}ms from initialization to parsing to point cloud data", getms() - t));
+            logger.info("Consuming {}ms from initialization to parsing to point cloud data", getms() - t);
         }
     }
 
