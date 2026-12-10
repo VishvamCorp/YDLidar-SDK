@@ -45,6 +45,26 @@ using namespace core::common;
 using namespace core::network;
 #endif
 
+namespace {
+
+/**
+ * @brief Bytes as upper-case hex without separators, for the debug dump of the serial traffic.
+ */
+std::string hexDump(const uint8_t *data, size_t size) {
+    static constexpr char DIGITS[] = "0123456789ABCDEF";
+    std::string text;
+    text.reserve(size * 2);
+
+    for (size_t i = 0; i < size; ++i) {
+        text += DIGITS[data[i] >> 4];
+        text += DIGITS[data[i] & 0x0F];
+    }
+
+    return text;
+}
+
+}  // namespace
+
 YDlidarDriver::YDlidarDriver(uint8_t type)
     :
 #ifdef DEBUG_LOG
@@ -74,10 +94,6 @@ YDlidarDriver::YDlidarDriver(uint8_t type)
     m_DeviceType          = type;
 
     last_device_byte  = 0x00;
-    asyncRecvPos      = 0;
-    async_size        = 0;
-    headerBuffer      = reinterpret_cast<uint8_t *>(&header_);
-    healthBuffer      = reinterpret_cast<uint8_t *>(&health_);
     _scanNodes.reserve(MAX_SCAN_NODES);
 
     get_device_health_success       = false;
@@ -129,12 +145,16 @@ result_t YDlidarDriver::connect(const char *port_path, uint32_t baudrate) {
         }
 
         m_isConnected = true;
+
+        if (!_motorEnabled) {
+            applyMotorLine();
+        }
     }
 
     return RESULT_OK;
 }
 
-const char *YDlidarDriver::DescribeError(bool isTCP) {
+const char *YDlidarDriver::DescribeError([[maybe_unused]] bool isTCP) {
     char const *value = "";
 
     if (_serial) {
@@ -162,6 +182,42 @@ void YDlidarDriver::clearDTR() {
     if (_serial) {
         _serial->setDTR(0);
     }
+}
+
+void YDlidarDriver::applyMotorLine(void) {
+    if (!m_isConnected || !_serial) {
+        return;
+    }
+
+    // Raised line = motor on when the adapter does not invert DTR (startMotor() uses the same rule).
+    _serial->setDTR(_motorEnabled == m_SupportMotorDtrCtrl);
+}
+
+result_t YDlidarDriver::setMotorEnabled(bool enabled) {
+    if (m_DeviceType == YDLIDAR_TYPE_TCP) {
+        return RESULT_FAIL;
+    }
+
+    ScopedLocker l(_cmd_lock);
+    _motorEnabled = enabled;
+    applyMotorLine();
+    logger.info("Motor line {}", enabled ? "on (full speed)" : "off (slow)");
+
+    return RESULT_OK;
+}
+
+void YDlidarDriver::startWantedMotor(void) {
+    if (_motorEnabled) {
+        startMotor();
+        return;
+    }
+
+    ScopedLocker l(_cmd_lock);
+    applyMotorLine();
+}
+
+bool YDlidarDriver::isMotorEnabled(void) const {
+    return _motorEnabled;
 }
 
 void YDlidarDriver::flushSerial() {
@@ -270,7 +326,7 @@ result_t YDlidarDriver::sendData(const uint8_t *data, size_t size) {
         }
 
         if (m_Debug) {
-            debugh(data, r, "[send] ");
+            logger.info("[send] {}", hexDump(data, r));
         }
 
         size -= r;
@@ -293,7 +349,7 @@ result_t YDlidarDriver::getData(uint8_t *data, size_t size) {
         }
 
         if (m_Debug) {
-            debugh(data, r, "[recv] ");
+            logger.info("[recv] {}", hexDump(data, r));
         }
 
         size -= r;
@@ -379,7 +435,7 @@ result_t YDlidarDriver::waitForData(size_t data_count, uint32_t timeout, size_t 
     return (result_t)_serial->waitfordata(data_count, timeout, returned_size);
 }
 
-result_t YDlidarDriver::checkAutoConnecting(bool serialError) {
+result_t YDlidarDriver::checkAutoConnecting([[maybe_unused]] bool serialError) {
     result_t ans       = RESULT_FAIL;
     m_InvalidNodeCount = 0;
     if (m_driverErrno != BlockError) {
@@ -615,7 +671,7 @@ result_t YDlidarDriver::waitDevicePackage(uint32_t timeout) {
         }
         m_HasDeviceInfo |= EPT_Module;
         m_ModuleDevInfo = di;
-        printfDeviceInfo(di, EPT_Module);
+        logDeviceInfo(logger, di, EPT_Module);
         break;
     }
 
@@ -1107,7 +1163,7 @@ result_t YDlidarDriver::startScan(bool force, uint32_t timeout) {
     }
 
     if (isSupportMotorCtrl(model)) {
-        startMotor();
+        startWantedMotor();
     }
 
     m_isScanning = true;
@@ -1186,7 +1242,7 @@ result_t YDlidarDriver::startAutoScan(bool force, uint32_t timeout) {
     }
 
     if (isSupportMotorCtrl(model)) {
-        startMotor();
+        startWantedMotor();
     }
 
     return RESULT_OK;

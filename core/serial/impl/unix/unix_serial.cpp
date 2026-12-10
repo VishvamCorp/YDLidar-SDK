@@ -664,136 +664,62 @@ bool Serial::SerialImpl::open()
   if (isOpen())
     return true;
 
-  if (async_)
-  {
-    pid = -1;
-  #ifdef USE_LOCK_FILE
-    pid = getpid();
-    if (LOCK(port_.c_str(), pid)) {
-      fprintf(stderr, "Could not lock serial port for exclusive access\n");
-      return false;
-    }
-  #endif
-
-    fd_ = ::open(port_.c_str(),
-                O_RDWR | O_NOCTTY | O_NONBLOCK | O_APPEND | O_NDELAY);
-    if (fd_ == -1) {
-      switch (errno) {
-        case EINTR:
-          // Recurse because this is a recoverable error.
-          return open();
-        case EIO:
-  //        fprintf(stderr, "I/O error\n");
-        case ENFILE:
-  //        fprintf(stderr, "File table overflow\n");
-        case EMFILE:
-  //        fprintf(stderr, "Too many open files\n");
-        default:
-  //        fprintf(stderr, "Default: %d\n", errno);
-          close();
-          return false;
-      }
-    }
-
-    termios tio;
-    if (!getTermios(&tio)) {
-      close();
-      return false;
-    }
-
-    set_common_props(&tio);
-    set_databits(&tio, bytesize_);
-    set_parity(&tio, parity_);
-    set_stopbits(&tio, stopbits_);
-    set_flowcontrol(&tio, flowcontrol_);
-
-    if (!setTermios(&tio)) {
-      close();
-      return false;
-    }
-    if (!setBaudrate(baudrate_)) {
-      close();
-      return false;
-    }
-
-    // Update byte_time_ based on the new settings.
-    uint32_t bit_time_ns = 1e9 / baudrate_;
-    byte_time_ns_ = bit_time_ns * (1 + bytesize_ + parity_ + stopbits_);
-    // Compensate for the stopbits_one_point_five enum being equal to int 3,
-    // and not 1.5.
-    if (stopbits_ == stopbits_one_point_five) {
-      byte_time_ns_ += ((1.5 - static_cast<int>(stopbits_one_point_five)) * bit_time_ns);
-    }
-    is_open_ = true;
-    return true;
+  pid = -1;
+#ifdef USE_LOCK_FILE
+  pid = getpid();
+  if (LOCK(port_.c_str(), pid)) {
+    fprintf(stderr, "Could not lock serial port for exclusive access\n");
+    return false;
   }
-  else
-  {
-    pid = -1;
-    fd_ = ::open(port_.c_str(),
-                O_RDWR | O_NOCTTY | O_APPEND | O_NDELAY);
-    if (fd_ == -1) {
-      switch (errno) {
-        case EINTR:
-          // Recurse because this is a recoverable error.
-          return open();
-        case EIO:
-        case ENFILE:
-        case EMFILE:
-        default:
-          close();
-          return false;
-      }
-    }
-    //Switch to blocking mode
-    // if (fcntl(fd_, F_SETFL, 0) == -1) {
-    //     perror("fcntl error");
-    //     close();
-    //     return false;
-    // }
-    int flags = fcntl(fd_, F_GETFL);
-    if (flags == -1) {
-        ydlidar::core::common::error("fcntl F_GETFL failed");
+#endif
+
+  fd_ = ::open(port_.c_str(),
+              O_RDWR | O_NOCTTY | O_NONBLOCK | O_APPEND | O_NDELAY);
+  if (fd_ == -1) {
+    switch (errno) {
+      case EINTR:
+        // Recurse because this is a recoverable error.
+        return open();
+      case EIO:
+      case ENFILE:
+      case EMFILE:
+      default:
         close();
         return false;
     }
-    if (fcntl(fd_, F_SETFL, flags & (~O_ASYNC)) == -1) {
-        ydlidar::core::common::error("fcntl F_SETFL failed");
-        close();
-        return false;
-    }
-
-    termios tio;
-    if (!getTermios(&tio)) {
-      close();
-      return false;
-    }
-    set_common_props(&tio);
-    set_databits(&tio, bytesize_);
-    set_parity(&tio, parity_);
-    set_stopbits(&tio, stopbits_);
-    set_flowcontrol(&tio, flowcontrol_);
-    if (!setTermios(&tio)) {
-      close();
-      return false;
-    }
-    if (!setBaudrate(baudrate_)) {
-      close();
-      return false;
-    }
-
-    // Update byte_time_ based on the new settings.
-    uint32_t bit_time_ns = 1e9 / baudrate_;
-    byte_time_ns_ = bit_time_ns * (1 + bytesize_ + parity_ + stopbits_);
-    // Compensate for the stopbits_one_point_five enum being equal to int 3,
-    // and not 1.5.
-    if (stopbits_ == stopbits_one_point_five) {
-      byte_time_ns_ += ((1.5 - static_cast<int>(stopbits_one_point_five)) * bit_time_ns);
-    }
-
-    is_open_ = true;
-    return true;
   }
+
+  termios tio;
+  if (!getTermios(&tio)) {
+    close();
+    return false;
+  }
+
+  set_common_props(&tio);
+  set_databits(&tio, bytesize_);
+  set_parity(&tio, parity_);
+  set_stopbits(&tio, stopbits_);
+  set_flowcontrol(&tio, flowcontrol_);
+
+  if (!setTermios(&tio)) {
+    close();
+    return false;
+  }
+  if (!setBaudrate(baudrate_)) {
+    close();
+    return false;
+  }
+
+  // Update byte_time_ based on the new settings.
+  uint32_t bit_time_ns = 1e9 / baudrate_;
+  byte_time_ns_ = bit_time_ns * (1 + bytesize_ + parity_ + stopbits_);
+  // Compensate for the stopbits_one_point_five enum being equal to int 3,
+  // and not 1.5.
+  if (stopbits_ == stopbits_one_point_five) {
+    byte_time_ns_ += ((1.5 - static_cast<int>(stopbits_one_point_five)) * bit_time_ns);
+  }
+  is_open_ = true;
+  return true;
 }
 
 Serial::SerialPortError Serial::SerialImpl::getSystemError(
@@ -950,8 +876,7 @@ int Serial::SerialImpl::waitfordata(
   uint32_t timeout,
   size_t *returned_size)
 {
-  // The port is always opened non-blocking (async_); the old synchronous branch polled available() with usleep(10)
-  // and was never reached.
+  // The port is always opened non-blocking.
   size_t length = 0;
 
   if (returned_size == NULL) {
@@ -1131,117 +1056,97 @@ size_t Serial::SerialImpl::write(const uint8_t *data, size_t length)
   if (!isOpen())
     return 0;
 
-  if (async_)
-  {
-    fd_set writefds;
-    size_t bytes_written = 0;
+  fd_set writefds;
+  size_t bytes_written = 0;
 
-    // Calculate total timeout in milliseconds t_c + (t_m * N)
-    long total_timeout_ms = timeout_.write_timeout_constant;
-    total_timeout_ms += timeout_.write_timeout_multiplier * static_cast<long>
-                        (length);
-    MillisecondTimer total_timeout(total_timeout_ms);
+  // Calculate total timeout in milliseconds t_c + (t_m * N)
+  long total_timeout_ms = timeout_.write_timeout_constant;
+  total_timeout_ms += timeout_.write_timeout_multiplier * static_cast<long>
+                      (length);
+  MillisecondTimer total_timeout(total_timeout_ms);
 
-    bool first_iteration = true;
+  bool first_iteration = true;
 
-    while (bytes_written < length) {
-      int64_t timeout_remaining_ms = total_timeout.remaining();
+  while (bytes_written < length) {
+    int64_t timeout_remaining_ms = total_timeout.remaining();
 
-      // Only consider the timeout if it's not the first iteration of the loop
-      // otherwise a timeout of 0 won't be allowed through
-      if (!first_iteration && (timeout_remaining_ms <= 0)) {
-        // Timed out
-        break;
-      }
+    // Only consider the timeout if it's not the first iteration of the loop
+    // otherwise a timeout of 0 won't be allowed through
+    if (!first_iteration && (timeout_remaining_ms <= 0)) {
+      // Timed out
+      break;
+    }
 
-      first_iteration = false;
+    first_iteration = false;
 
-      timespec timeout(timespec_from_ms(timeout_remaining_ms));
+    timespec timeout(timespec_from_ms(timeout_remaining_ms));
 
-      FD_ZERO(&writefds);
-      FD_SET(fd_, &writefds);
+    FD_ZERO(&writefds);
+    FD_SET(fd_, &writefds);
 
-      // Do the select
-      int r = pselect(fd_ + 1, NULL, &writefds, NULL, &timeout, NULL);
+    // Do the select
+    int r = pselect(fd_ + 1, NULL, &writefds, NULL, &timeout, NULL);
 
-      // Figure out what happened by looking at select's response 'r'
-      /** Error **/
-      if (r < 0) {
-        // Select was interrupted, try again
-        if (errno == EINTR) {
-          continue;
-        }
-
-        // Otherwise there was some error
+    // Figure out what happened by looking at select's response 'r'
+    /** Error **/
+    if (r < 0) {
+      // Select was interrupted, try again
+      if (errno == EINTR) {
         continue;
       }
 
-      /** Timeout **/
-      if (r == 0) {
-        break;
-      }
+      // Otherwise there was some error
+      continue;
+    }
 
-      /** Port ready to write **/
-      if (r > 0) {
-        // Make sure our file descriptor is in the ready to write list
-        if (FD_ISSET(fd_, &writefds)) {
-          // This will write some
-          ssize_t bytes_written_now = ::write(fd_, data + bytes_written,
-                                              length - bytes_written);
+    /** Timeout **/
+    if (r == 0) {
+      break;
+    }
 
-          // write should always return some data as select reported it was
-          // ready to write when we get to this point.
-          if (bytes_written_now < 1) {
-            // Disconnected devices, at least on Linux, show the
-            // behavior that they are always ready to write immediately
-            // but writing returns nothing.
-            continue;
-          }
+    /** Port ready to write **/
+    if (r > 0) {
+      // Make sure our file descriptor is in the ready to write list
+      if (FD_ISSET(fd_, &writefds)) {
+        // This will write some
+        ssize_t bytes_written_now = ::write(fd_, data + bytes_written,
+                                            length - bytes_written);
 
-          // Update bytes_written
-          bytes_written += static_cast<size_t>(bytes_written_now);
-
-          // If bytes_written == size then we have written everything we need to
-          if (bytes_written == length) {
-            break;
-          }
-
-          // If bytes_written < size then we have more to write
-          if (bytes_written < length) {
-            continue;
-          }
-
-          // If bytes_written > size then we have over written, which shouldn't happen
-          if (bytes_written > length) {
-            break;
-          }
+        // write should always return some data as select reported it was
+        // ready to write when we get to this point.
+        if (bytes_written_now < 1) {
+          // Disconnected devices, at least on Linux, show the
+          // behavior that they are always ready to write immediately
+          // but writing returns nothing.
+          continue;
         }
 
-        // This shouldn't happen, if r > 0 our fd has to be in the list!
-        break;
-        //THROW (IOException, "select reports ready to write, but our fd isn't in the list, this shouldn't happen!");
-      }
-    }
+        // Update bytes_written
+        bytes_written += static_cast<size_t>(bytes_written_now);
 
-    return bytes_written;
-  }
-  else
-  {
-    size_t realSize = ::write(fd_, data, length);
-    if (realSize < 1)
-    {
-        ydlidar::core::common::error("Failed to write serial port data [%d]", errno);
-        return 0;
+        // If bytes_written == size then we have written everything we need to
+        if (bytes_written == length) {
+          break;
+        }
+
+        // If bytes_written < size then we have more to write
+        if (bytes_written < length) {
+          continue;
+        }
+
+        // If bytes_written > size then we have over written, which shouldn't happen
+        if (bytes_written > length) {
+          break;
+        }
+      }
+
+      // This shouldn't happen, if r > 0 our fd has to be in the list!
+      break;
+      //THROW (IOException, "select reports ready to write, but our fd isn't in the list, this shouldn't happen!");
     }
-    else if (realSize < length)
-    {
-        ydlidar::core::common::warn("Failed to write serial port data, "
-                      "real size [%zu] < expect size [%zu]",
-            realSize, length);
-        return realSize;
-    }
-    return realSize;
   }
+
+  return bytes_written;
 }
 
 void Serial::SerialImpl::setPort(const string &port) {

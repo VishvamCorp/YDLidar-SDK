@@ -127,7 +127,7 @@ std::uint64_t cpuNs(clockid_t clock) {
 
 /**
  * @brief Builds the node's LaserScan ranges for one scan on a grid of `stats.cells` cells
- *        (ydlidar_ros2_node.cpp: nearest cell, range >= range_min), counts what nav2 AMCL would take
+ *        (ydlidar_ros2_node.cpp: nearest cell, the nearest point of a cell, range >= range_min), counts what nav2 AMCL would take
  *        from it and how far the cell angle lies from the point's angle (also for the old ceil()).
  */
 void evaluateGrid(const LaserScan &scan, GridStats &stats, int amclMaxBeams) {
@@ -149,11 +149,15 @@ void evaluateGrid(const LaserScan &scan, GridStats &stats, int amclMaxBeams) {
             stats.absErrorRoundRad += std::abs((min + static_cast<double>(index) * inc) - point.angle);
             stats.absErrorCeilRad += std::abs((min + ceilIndex * inc) - point.angle);
 
-            if (ranges[static_cast<std::size_t>(index)] > 0.0F) {
+            float &cell = ranges[static_cast<std::size_t>(index)];
+
+            if (cell > 0.0F) {
                 ++stats.overwritten;
             }
 
-            ranges[static_cast<std::size_t>(index)] = point.range;
+            if (cell <= 0.0F || point.range < cell) {
+                cell = point.range;
+            }
         }
     }
 

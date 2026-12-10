@@ -517,6 +517,16 @@ namespace ydlidar
         }
 
         /**
+         * @brief Drives the motor control line (M_CTR), independent of scanning.
+         * @param enabled true = motor at full speed, false = line released
+         * @return RESULT_OK, or RESULT_FAIL when the driver has no motor line
+         */
+        virtual result_t setMotorEnabled(bool enabled) {
+          UNUSED(enabled);
+          return RESULT_FAIL;
+        }
+
+        /**
          * @brief 解析点云数据并判断带不带强度信息（目前只针对三角雷达）
          * @return 成功返回RESULT_OK，否则返回非RESULT_OK
          */

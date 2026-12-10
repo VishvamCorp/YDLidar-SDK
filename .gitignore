@@ -174,3 +174,5 @@ YDLidar-SDK.includes
 build/Testing/Temporary/LastTest.log
 
 build/
+
+test/tools/__pycache__/

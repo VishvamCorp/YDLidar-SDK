@@ -37,6 +37,7 @@ option(YDLIDAR_DRIVER_TIA "TIA lidars (TiaLidarDriver)" OFF)
 option(YDLIDAR_TRANSPORT_TCP "TCP transport for the triangle driver (YDLIDAR_TYPE_TCP)" OFF)
 option(YDLIDAR_ALL_DRIVERS "Switch every driver and the TCP transport on (checks that all of them still build)" OFF)
 option(YDLIDAR_FILTERS "Point filters in src/filters (NoiseFilter, StrongLightFilter); the examples need them" OFF)
+option(YDLIDAR_WARNINGS_AS_ERRORS "-Werror on the triangle driver (it always builds with -Wall -Wextra)" ON)
 set(YDLIDAR_SANITIZE "" CACHE STRING "Sanitizer for the SDK and its tests: address (with undefined and leak), thread, or empty")
 set_property(CACHE YDLIDAR_SANITIZE PROPERTY STRINGS "" address thread)
 
@@ -225,6 +226,11 @@ endfunction()
 
 if(YDLIDAR_DRIVER_TRIANGLE)
     ydlidar_add_driver(triangle src/YDlidarDriver.cpp src/TriangleFrameParser.cpp)
+
+    if(NOT MSVC)
+        target_compile_options(ydlidar_driver_triangle PRIVATE -Wall -Wextra
+            $<$<BOOL:${YDLIDAR_WARNINGS_AS_ERRORS}>:-Werror>)
+    endif()
 endif()
 
 if(YDLIDAR_DRIVER_GS)

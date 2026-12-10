@@ -136,7 +136,6 @@ class Serial::SerialImpl {
   bool is_open_;
   bool xonxoff_;
   bool rtscts_;
-  bool async_ = true; //Asynchronous flag
 
   Timeout timeout_;           // Timeout for read operations
   unsigned long baudrate_;    // Baudrate

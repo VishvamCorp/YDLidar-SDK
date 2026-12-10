@@ -47,9 +47,11 @@
 #include <core/common/ydlidar_def.h>
 #include <core/common/DriverInterface.h>
 #include <core/logger/logger.hpp>
+#include <atomic>
 #include <string>
 #include <map>
 #include <memory>
+#include <mutex>
 
 
 class YDLIDAR_API CYdLidar {
@@ -150,6 +152,21 @@ class YDLIDAR_API CYdLidar {
    * @return Returns true on success, otherwise false
    */
   bool setWorkMode(int mode, uint8_t addr=0x00);
+
+  /**
+   * @brief Motor control line (DTR / M_CTR) of a triangle lidar on a serial port, independent of scanning.
+   *
+   * Scanning goes on in both states; the X2 does not stop with the line off, it slows to about 1.8 Hz. Works before
+   * initialize() too: the state is kept and applied after every (re)connect.
+   * @param enabled true = full speed, false = line released
+   * @return false when the driver has no motor line (TCP, other lidar families)
+   */
+  bool setMotorEnabled(bool enabled);
+
+  /**
+   * @brief The motor state last asked for with setMotorEnabled() (true until then).
+   */
+  bool isMotorEnabled(void) const;
 
   /**
    * @brief Enable or disable sunlight noise filtering
@@ -361,6 +378,8 @@ class YDLIDAR_API CYdLidar {
   int m_IntensityBit;               ///< LiDAR Intensity bit
   bool m_AutoIntensity = false; //Automatic intensity detection (was left uninitialised)
   bool m_SupportMotorDtrCtrl;       ///< LiDAR Motor DTR
+  std::atomic<bool> m_MotorEnabled{true}; ///< Wanted motor state (setMotorEnabled)
+  std::mutex m_DriverMutex;         ///< Guards replacing lidarPtr against setMotorEnabled() from another thread
   bool m_SupportHearBeat;           ///< LiDAR HeartBeat
 
   int m_SerialBaudrate;             ///< LiDAR serial baudrate or network port

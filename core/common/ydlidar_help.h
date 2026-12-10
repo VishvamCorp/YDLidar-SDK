@@ -44,6 +44,7 @@
 #include <iomanip>
 #include <stdarg.h>
 #include "DriverInterface.h"
+#include <core/logger/logger.hpp>
 
 /**
  * @brief ydlidar
@@ -1095,35 +1096,71 @@ inline bool parseLaserDebugInfo(const LaserDebug &debug, device_info &di)
   return ret;
 }
 
-YDLIDAR_API inline bool printfDeviceInfo(const device_info &di,
-                              int platformType = EPT_Module)
+/**
+ * @brief Device info of a module or base plate as text.
+ * @param di Device info as the lidar sent it.
+ * @param platformType EPT_Module or EPT_Base.
+ * @return The text, or an empty string when the lidar sent no versions (both 0).
+ */
+inline std::string deviceInfoText(const device_info &di, int platformType = EPT_Module)
 {
   if (di.firmware_version == 0 && di.hardware_version == 0) {
-    return false;
+    return {};
   }
 
-  uint8_t Major = (uint8_t)(di.firmware_version >> 8);
-  uint8_t Minor = (uint8_t)(di.firmware_version & 0xff);
+  const auto major = static_cast<unsigned>(di.firmware_version >> 8);
+  const auto minor = static_cast<unsigned>(di.firmware_version & 0xff);
 
   std::string sn;
   sn.reserve(SDK_SNLEN);
+
   for (int i = 0; i < SDK_SNLEN; i++) {
     sn += static_cast<char>(di.serialnum[i] + 48);
   }
 
-  // Используем более безопасный подход
-  const std::string device_type = (EPT_Module == platformType) ? "Module" : "Baseplate";
-  const std::string model_str = lidarModelToString(di.model);
+  const std::string deviceType = (EPT_Module == platformType) ? "Module" : "Baseplate";
 
   std::ostringstream oss;
-  oss << device_type << " device info\n"
-      << "Firmware version: " << static_cast<unsigned>(Major)
-      << "." << static_cast<unsigned>(Minor) << "\n"
+  oss << deviceType << " device info\n"
+      << "Firmware version: " << major << "." << minor << "\n"
       << "Hardware version: " << di.hardware_version << "\n"
-      << "Model: " << model_str << "\n"
+      << "Model: " << lidarModelToString(di.model) << "\n"
       << "Serial: " << sn;
 
-  info("%s", oss.str().c_str());
+  return oss.str();
+}
+
+/**
+ * @brief Prints the device info to stdout (examples and the other drivers).
+ * @return false when the lidar sent no versions.
+ */
+YDLIDAR_API inline bool printfDeviceInfo(const device_info &di,
+                              int platformType = EPT_Module)
+{
+  const std::string text = deviceInfoText(di, platformType);
+
+  if (text.empty()) {
+    return false;
+  }
+
+  info("%s", text.c_str());
+
+  return true;
+}
+
+/**
+ * @brief Logs the device info at INFO level through the given logger.
+ * @return false when the lidar sent no versions.
+ */
+inline bool logDeviceInfo(Log::Logger &logger, const device_info &di, int platformType = EPT_Module)
+{
+  const std::string text = deviceInfoText(di, platformType);
+
+  if (text.empty()) {
+    return false;
+  }
+
+  logger.info(text);
 
   return true;
 }

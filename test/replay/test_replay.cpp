@@ -147,3 +147,42 @@ TEST(Replay, StopsAndRestartsTheParseThread) {
     lidar.disconnecting();
     pty.stop();
 }
+
+TEST(Replay, MotorLineSwitchesWithoutStoppingTheScan) {
+    // setMotorEnabled() only drives DTR (the pty ignores it; the real line is checked on the robot). It must work
+    // before initialize(), keep the parse thread running in both states and never block on a command.
+    const ydlidar::test::Recording recording(DATA_DIR / "x2_static_60s.ydlr");
+    ydlidar::test::PtyLidar        pty(recording);
+    pty.start();
+
+    CYdLidar lidar;
+    ydlidar::test::configureRestockingX2(lidar, pty.portPath(), true, 290);
+    EXPECT_TRUE(lidar.isMotorEnabled());
+    EXPECT_TRUE(lidar.setMotorEnabled(false));
+    EXPECT_FALSE(lidar.isMotorEnabled());
+    ASSERT_TRUE(lidar.initialize());
+    ASSERT_TRUE(lidar.turnOn());
+
+    for (const bool enabled : {true, false, true}) {
+        const auto switchStart = std::chrono::steady_clock::now();
+        EXPECT_TRUE(lidar.setMotorEnabled(enabled));
+        EXPECT_LT(std::chrono::steady_clock::now() - switchStart, std::chrono::milliseconds(100));
+        EXPECT_EQ(lidar.isMotorEnabled(), enabled);
+
+        int        scans = 0;
+        LaserScan  scan;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+
+        while (std::chrono::steady_clock::now() < end) {
+            if (lidar.doProcessSimple(scan) && scan.points.size() > 200) {
+                ++scans;
+            }
+        }
+
+        EXPECT_GE(scans, 7) << "motor " << enabled;
+    }
+
+    EXPECT_TRUE(lidar.turnOff());
+    lidar.disconnecting();
+    pty.stop();
+}

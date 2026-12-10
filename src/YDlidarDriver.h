@@ -253,6 +253,25 @@ class YDlidarDriver : public DriverInterface {
   result_t stopMotor();
 
   /**
+   * @brief Drives the motor control line (DTR of the USB-UART adapter, M_CTR of the lidar), independent of scanning.
+   *
+   * Scanning goes on in both states. On the X2 the motor never stops: with the line released it slows to about
+   * 1.8 Hz and the point stream continues. Opening the port raises DTR, so connect() applies the wanted state again
+   * after every (re)connect, and a scan start (turnOn, auto reconnect) keeps it; with the port closed the state is
+   * only stored. stop() (turnOff) still releases the line. The line level follows SupportMotorDtrCtrl as startMotor()
+   * does (false = an adapter that inverts DTR). No settle delay.
+   * @param enabled true = full speed, false = line released
+   * @retval RESULT_OK    applied, or stored while the port is closed
+   * @retval RESULT_FAIL  TCP transport (no motor line)
+   */
+  result_t setMotorEnabled(bool enabled) override;
+
+  /**
+   * @brief The motor state last asked for with setMotorEnabled() (true until then).
+   */
+  bool isMotorEnabled(void) const;
+
+  /**
   * @brief Get lidar scan frequency \n
   * @param[in] frequency    scanning frequency
   * @param[in] timeout      timeout
@@ -520,6 +539,16 @@ class YDlidarDriver : public DriverInterface {
   */
   void clearDTR();
 
+  /**
+   * @brief Sets the motor line for _motorEnabled; the caller holds _cmd_lock.
+   */
+  void applyMotorLine(void);
+
+  /**
+   * @brief Scan start: startMotor() when the wanted state is on, otherwise only the released line (no delay).
+   */
+  void startWantedMotor(void);
+
   /*!
    * @brief flushSerial
    */
@@ -577,16 +606,13 @@ class YDlidarDriver : public DriverInterface {
   std::array<uint8_t, TriangleFrameParser::MAX_FRAME_SIZE> _frameReadBuffer{};
   /// Last complete revolution for grabScanData(), under _lock (DriverInterface::scan_node_buf stays unused here).
   std::vector<node_info> _scanNodes;
+  /// Wanted motor state (setMotorEnabled), applied again by connect().
+  std::atomic<bool> _motorEnabled{true};
 
   bool has_device_header;
   uint8_t last_device_byte;
-  int         asyncRecvPos;
-  uint16_t    async_size;
 
   device_health health_;
-  lidar_ans_header header_;
-  uint8_t  *headerBuffer;
-  uint8_t  *healthBuffer;
   bool get_device_health_success;
 
   uint32_t m_heartbeat_ts;

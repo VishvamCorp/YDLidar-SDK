@@ -702,15 +702,11 @@ bool CYdLidar::doProcessSimple(LaserScan &outscan)
     float angle = 0.0;
     debug.maxIndex = 0;
 
-    // printf("AngleOffset %f\n", m_AngleOffset);
 
     // Iterate through one rotation of points
     for (size_t i = 0; i < count; i++)
     {
       const node_info& node = global_nodes[i];
-
-      // printf("%lu a:%.01f d:%u\n",
-      //   i, float(node.angle) / 128.0f, node.dist);
 
       if (isNetTOFLidar(m_LidarType))
       {
@@ -800,9 +796,6 @@ bool CYdLidar::doProcessSimple(LaserScan &outscan)
       {
         range = .0;
       }
-
-      // printf("i %d d %.03f a %.02f flag %u\n",
-      //   i, range, angle*180.0/M_PI, node.sync);
 
       if (angle >= outscan.config.min_angle &&
           angle <= outscan.config.max_angle)
@@ -945,6 +938,26 @@ bool CYdLidar::setWorkMode(int mode, uint8_t addr)
     return false;
 }
 
+bool CYdLidar::setMotorEnabled(bool enabled)
+{
+  // Callable from any thread while another one scans: the driver only takes its command lock for the DTR ioctl,
+  // and m_DriverMutex keeps checkConnect() from replacing the driver meanwhile.
+  std::lock_guard<std::mutex> lock(m_DriverMutex);
+  m_MotorEnabled = enabled;
+
+  if (!lidarPtr)
+  {
+    return true;
+  }
+
+  return lidarPtr->setMotorEnabled(enabled) == RESULT_OK;
+}
+
+bool CYdLidar::isMotorEnabled(void) const
+{
+  return m_MotorEnabled;
+}
+
 void CYdLidar::enableSunNoise(bool e)
 {
   m_SunNoise = e;
@@ -1057,7 +1070,7 @@ bool CYdLidar::getDeviceInfoByPackage(const LaserDebug &debug)
 
   if (parseLaserDebugInfo(debug, di))
   {
-    if (printfDeviceInfo(di, EPT_Module))
+    if (logDeviceInfo(logger, di, EPT_Module))
     {
       std::string serial_number;
       Major = (uint8_t)(di.firmware_version >> 8);
@@ -1142,7 +1155,6 @@ bool CYdLidar::checkLidarAbnormal()
 
   while (checkCount < m_AbnormalCheckCount)
   {
-    // printf("checkLidarAbnormal %d\n", checkCount);
 
     // Ensure that the voltage is insufficient or the motor resistance is high,
     //causing an abnormality.
@@ -1172,7 +1184,6 @@ bool CYdLidar::checkLidarAbnormal()
         // Get CT information
         if (!(lidarPtr->getHasDeviceInfo() & EPT_Module))
         {
-          // printf("Get module device info\n");
           LaserDebug debug = {};
           for (size_t i = 0; i < count; ++i)
           {
@@ -1463,15 +1474,13 @@ bool CYdLidar::getDeviceInfo()
   // bool intensity = hasIntensity(di.model);
     // intensity = m_Intensity;
       // lidarPtr->setIntensities(intensity);
-  //  printf("Set Lidar Intensity Bit count %d\n", m_IntensityBit);
   // lidarPtr->setIntensityBit(m_IntensityBit);
   defalutSampleRate = getDefaultSampleRate(di.model);
-  // printf("getDefaultSampleRate %d\n", defalutSampleRate.size());
 
   std::string serial_number;
   ret = true;
 
-  if (printfDeviceInfo(di, EPT_Base))
+  if (logDeviceInfo(logger, di, EPT_Base))
   {
     Major = (uint8_t)(di.firmware_version >> 8);
     Minjor = (uint8_t)(di.firmware_version & 0xff);
@@ -1513,7 +1522,6 @@ bool CYdLidar::getDeviceInfo()
     }
   }
 
-  // printf("LIDAR get device info finished, Elapsed time %u ms\n", getms() - t);
   // Check rotation speed
   if (hasScanFrequencyCtrl(di.model) ||
     ((isTOFLidar(m_LidarType)) && !m_SingleChannel) ||
@@ -1528,7 +1536,7 @@ bool CYdLidar::getDeviceInfo()
 
     if (!ret)
     {
-      fprintf(stderr, "Failed to Set HeartBeat[%d].\n", m_SupportHearBeat);
+      logger.error("Failed to set heartbeat [{}]", m_SupportHearBeat);
     }
   }
 
@@ -1562,7 +1570,7 @@ void CYdLidar::handleSingleChannelDevice()
     return;
   }
 
-  if (printfDeviceInfo(di, EPT_Module))
+  if (logDeviceInfo(logger, di, EPT_Module))
   {
     m_LidarVersion.hardware = di.hardware_version;
     m_LidarVersion.soft_major = Major;
@@ -1785,6 +1793,9 @@ bool CYdLidar::checkCalibrationAngle(const std::string &serialNumber)
 -------------------------------------------------------------*/
 bool CYdLidar::checkConnect()
 {
+  // Replacing the driver excludes setMotorEnabled() from another thread.
+  std::unique_lock<std::mutex> driverLock(m_DriverMutex);
+
   // If lidar type has changed, need to delete old object first
   if (lidarPtr &&
     lidarPtr->getLidarType() != m_LidarType)
@@ -1865,6 +1876,8 @@ bool CYdLidar::checkConnect()
     logger.info("SDK Version: {}", lidarPtr->getSDKVersion().c_str());
   }
 
+  driverLock.unlock();
+
   if (lidarPtr->isconnected())
   {
     return true;
@@ -1883,6 +1896,11 @@ bool CYdLidar::checkConnect()
   lidarPtr->setIntensities(m_Intensity);
   lidarPtr->setIntensityBit(m_IntensityBit);
   lidarPtr->setAutoIntensity(m_AutoIntensity);
+  {
+    // Under the lock: a setMotorEnabled() racing this connect must not be overwritten with an older value.
+    std::lock_guard<std::mutex> lock(m_DriverMutex);
+    lidarPtr->setMotorEnabled(m_MotorEnabled);
+  }
 
   uint32_t t = getms();
 
